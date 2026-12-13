@@ -10,22 +10,22 @@ class LoginRequest(BaseModel):
 
 
 app = FastAPI(
-    title="AuthLi API",
+    title="Entivra API",
     description="Authentication and software licensing platform for developers.",
     version="0.1.0"
 )
 
 @app.get("/")
 def home():
-    return{"message": "Welcome to AuthLi"}
+    return{"message": "Welcome to Entivra"}
 
 @app.get("/status")
 def status():
-    return{"status": "Online", "application": "AuthLi"}
+    return{"status": "Online", "application": "Entivra"}
 
 @app.post("/licenses/verify")
 def verify_license(request: LicenseRequest):
-    if request.license_key == "AUTHLI-1234":
+    if request.license_key == "ENTIVRA-1234":
         return {"valid": True, "message": "Access granted"}
     else:
         raise HTTPException(
@@ -35,7 +35,7 @@ def verify_license(request: LicenseRequest):
 
 @app.post("/login")
 def login(request: LoginRequest):
-    if request.password == "authli123" and request.username == "admin":
+    if request.password == "entivra123" and request.username == "admin":
         return {"valid": True, "message": "Login Successful"}
     else:
         raise HTTPException(
