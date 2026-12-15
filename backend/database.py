@@ -25,13 +25,16 @@ DATABASE_URL = URL.create(
 )
 
 #create the database engine 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True
+    )
 SessionLocal = sessionmaker(bind=engine)
 
 class Base(DeclarativeBase):
     pass
 
-#Test the connection
+
 if __name__ == "__main__":
     from backend.models import User
 
@@ -40,3 +43,12 @@ if __name__ == "__main__":
 
         print(user.username)
         print(user.email)
+
+
+def get_db():
+    db = SessionLocal()
+
+    try:
+        yield db
+    finally:
+        db.close()
