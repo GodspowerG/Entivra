@@ -30,8 +30,6 @@ from backend.security import (
     hash_license_key
 )
 
-class LicenseRequest(BaseModel):
-    license_key: str
 
 class LoginRequest(BaseModel):
     username: str
@@ -129,7 +127,11 @@ def verify_license(
     )
 
 @app.post("/login")
-def login(request: LoginRequest, db: Session = Depends(get_db)):
+def login(
+    request: LoginRequest,
+    response: Response,
+    db: Session = Depends(get_db)
+):
 
     user = db.scalar(
         select(User).where(User.username == request.username)
@@ -143,6 +145,7 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
             detail="Invalid username or password"
         )
     access_token = create_access_token(user.id)
+    response.headers["Cache-Control"] = "no-store"
 
     return {
         "access_token": access_token,
