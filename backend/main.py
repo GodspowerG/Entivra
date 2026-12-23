@@ -2,23 +2,32 @@ from fastapi import FastAPI, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import select
+from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError
 import jwt
 
 from backend.database import get_db
-from backend.models import User, Application
+from backend.models import User, Application, License
 from backend.schemas import (
     RegisterRequest,
     ApplicationCreate,
     ApplicationResponse,
-    ApplicationUpdate
+    ApplicationUpdate,
+    LicenseCreate,
+    LicenseCreateResponse,
+    LicenseResponse,
+    LicenseVerifyRequest,
+    LicenseVerifyResponse,
+    LicenseStatusUpdate
 )
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from backend.security import (
     hash_password,
     verify_password,
     create_access_token,
-    decode_access_token
+    decode_access_token,
+    generate_license_key,
+    hash_license_key
 )
 
 class LicenseRequest(BaseModel):
@@ -74,15 +83,50 @@ def home():
 def status():
     return{"status": "Online", "application": "Entivra"}
 
-@app.post("/licenses/verify")
-def verify_license(request: LicenseRequest):
-    if request.license_key == "ENTIVRA-1234":
-        return {"valid": True, "message": "Access granted"}
-    else:
-        raise HTTPException(
-            status_code=403,
-            detail="Invalid license key"
+@app.post(
+    "/licenses/verify",
+    response_model=LicenseVerifyResponse
+)
+def verify_license(
+    request: LicenseVerifyRequest,
+    db: Session = Depends(get_db)
+):
+    key_hash = hash_license_key(
+        request.license_key
+    )
+
+    license_record = db.scalar(
+        select(License).where(
+            License.license_key_hash == key_hash,
+            License.application_id == request.application_id
         )
+    )
+
+    if license_record is None:
+        return LicenseVerifyResponse(
+            valid=False,
+            message="License is invalid"
+        )
+
+    if license_record.status != "active":
+        return LicenseVerifyResponse(
+            valid=False,
+            message="License is invalid"
+        )
+
+    if (
+        license_record.expires_at is not None
+        and license_record.expires_at <= datetime.now(timezone.utc)
+    ):
+        return LicenseVerifyResponse(
+            valid=False,
+            message="License is invalid"
+        )
+
+    return LicenseVerifyResponse(
+        valid=True,
+        message="License is valid"
+    )
 
 @app.post("/login")
 def login(request: LoginRequest, db: Session = Depends(get_db)):
@@ -295,3 +339,177 @@ def delete_application(
         )
 
     return Response(status_code=204)
+
+@app.post(
+    "/applications/{application_id}/licenses",
+    response_model=LicenseCreateResponse,
+    status_code=201
+)
+def create_license(
+    application_id: int,
+    request: LicenseCreate,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    application = db.scalar(
+        select(Application).where(
+            Application.id == application_id,
+            Application.user_id == current_user.id
+        )
+    )
+
+    if application is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found"
+        )
+
+    if (
+        request.expires_at is not None
+        and request.expires_at <= datetime.now(timezone.utc)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Expiration date must be in the future"
+        )
+
+    license_key = generate_license_key()
+
+    new_license = License(
+        application_id=application.id,
+        license_key_hash=hash_license_key(license_key),
+        status="active",
+        expires_at=request.expires_at
+    )
+
+    db.add(new_license)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="License creation conflict"
+        )
+
+    db.refresh(new_license)
+    response.headers["Cache-Control"] = "no-store"
+
+    return LicenseCreateResponse(
+        id=new_license.id,
+        application_id=new_license.application_id,
+        status=new_license.status,
+        expires_at=new_license.expires_at,
+        created_at=new_license.created_at,
+        license_key=license_key
+    )
+
+@app.get(
+    "/applications/{application_id}/licenses",
+    response_model=list[LicenseResponse]
+)
+def get_licenses(
+    application_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    application = db.scalar(
+        select(Application).where(
+            Application.id == application_id,
+            Application.user_id == current_user.id
+        )
+    )
+
+    if application is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found"
+        )
+
+    licenses = db.scalars(
+        select(License).where(
+            License.application_id == application.id
+        ).order_by(License.id.desc())
+    ).all()
+
+    return licenses
+
+@app.get(
+    "/applications/{application_id}/licenses/{license_id}",
+    response_model=LicenseResponse
+)
+def get_license(
+    application_id: int,
+    license_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    license_record = db.scalar(
+        select(License)
+        .join(
+            Application,
+            License.application_id == Application.id
+        )
+        .where(
+            License.id == license_id,
+            License.application_id == application_id,
+            Application.user_id == current_user.id
+        )
+    )
+
+    if license_record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="License not found"
+        )
+
+    return license_record
+
+@app.patch(
+    "/applications/{application_id}/licenses/{license_id}/status",
+    response_model=LicenseResponse
+)
+def update_license_status(
+    application_id: int,
+    license_id: int,
+    request: LicenseStatusUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    license_record = db.scalar(
+        select(License)
+        .join(
+            Application,
+            License.application_id == Application.id
+        )
+        .where(
+            License.id == license_id,
+            License.application_id == application_id,
+            Application.user_id == current_user.id
+        )
+        .with_for_update(of=License)
+    )
+
+    if license_record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="License not found"
+        )
+
+    if (
+        license_record.status == "revoked"
+        and request.status != "revoked"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Revoked licenses cannot be reactivated or suspended"
+        )
+
+    license_record.status = request.status
+
+    db.commit()
+    db.refresh(license_record)
+
+    return license_record

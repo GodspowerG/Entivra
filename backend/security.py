@@ -1,5 +1,7 @@
 from pwdlib import PasswordHash
 import os
+import secrets
+import hashlib
 import jwt
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
@@ -47,3 +49,12 @@ def decode_access_token(token: str) -> dict:
     )
 
     return payload
+
+def generate_license_key() -> str:
+    return "ENT-" + secrets.token_urlsafe(32)
+
+
+def hash_license_key(license_key: str) -> str:
+    return hashlib.sha256(
+        license_key.encode("utf-8")
+    ).hexdigest()

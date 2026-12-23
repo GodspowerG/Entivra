@@ -1,6 +1,8 @@
 from pydantic import BaseModel, EmailStr, Field
 from pydantic import ConfigDict
 from datetime import datetime
+from typing import Literal
+from pydantic import AwareDatetime
 
 class RegisterRequest(BaseModel):
     username: str = Field(min_length=3, max_length=50)
@@ -38,3 +40,40 @@ class ApplicationUpdate(BaseModel):
     )
 
     description: str | None = None
+
+class LicenseCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expires_at: AwareDatetime | None = None
+
+
+class LicenseResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    application_id: int
+    status: Literal["active", "suspended", "revoked"]
+    expires_at: datetime | None
+    created_at: datetime | None
+
+
+class LicenseCreateResponse(LicenseResponse):
+    license_key: str
+
+
+class LicenseVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    application_id: int = Field(gt=0)
+    license_key: str = Field(min_length=1, max_length=128)
+
+
+class LicenseStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["active", "suspended", "revoked"]
+
+
+class LicenseVerifyResponse(BaseModel):
+    valid: bool
+    message: str
