@@ -7,7 +7,12 @@ from sqlalchemy.exc import IntegrityError
 import jwt
 
 from backend.database import get_db
-from backend.models import User, Application, License
+from backend.models import (User, 
+    Application, 
+    License,
+    Entitlement,
+    LicenseEntitlement
+)
 from backend.schemas import (
     RegisterRequest,
     ApplicationCreate,
@@ -18,7 +23,14 @@ from backend.schemas import (
     LicenseResponse,
     LicenseVerifyRequest,
     LicenseVerifyResponse,
-    LicenseStatusUpdate
+    LicenseStatusUpdate,
+    EntitlementCreate,
+    EntitlementResponse,
+    EntitlementUpdate,
+    LicenseEntitlementCreate,
+    LicenseEntitlementResponse,
+    EntitlementVerifyRequest,
+    EntitlementVerifyResponse
 )
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from backend.security import (
@@ -81,10 +93,71 @@ def home():
 def status():
     return{"status": "Online", "application": "Entivra"}
 
+def valid_license_conditions(
+    application_id: int,
+    license_key: str
+):
+    key_hash = hash_license_key(license_key)
+
+    return (
+        License.license_key_hash == key_hash,
+        License.application_id == application_id,
+        License.status == "active",
+        (
+            License.expires_at.is_(None) |
+            (
+                License.expires_at >
+                datetime.now(timezone.utc)
+            )
+        )
+    )
+
+
+def find_valid_license(
+    application_id: int,
+    license_key: str,
+    db: Session
+) -> License | None:
+
+    return db.scalar(
+        select(License).where(
+            *valid_license_conditions(
+                application_id,
+                license_key
+            )
+        )
+    )
+
+
 @app.post(
     "/licenses/verify",
     response_model=LicenseVerifyResponse
 )
+def verify_license(
+    request: LicenseVerifyRequest,
+    response: Response,
+    db: Session = Depends(get_db)
+):
+    response.headers["Cache-Control"] = "no-store"
+
+    license_record = find_valid_license(
+        request.application_id,
+        request.license_key,
+        db
+    )
+
+    if license_record is None:
+        return LicenseVerifyResponse(
+            valid=False,
+            message="License is invalid"
+        )
+
+    return LicenseVerifyResponse(
+        valid=True,
+        message="License is valid"
+    )
+
+
 def verify_license(
     request: LicenseVerifyRequest,
     db: Session = Depends(get_db)
@@ -516,3 +589,388 @@ def update_license_status(
     db.refresh(license_record)
 
     return license_record
+
+def require_owned_application(
+    application_id: int,
+    current_user: User,
+    db: Session
+):
+    application = db.scalar(
+        select(Application).where(
+            Application.id == application_id,
+            Application.user_id == current_user.id
+        )
+    )
+
+    if application is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found"
+        )
+
+    return application
+
+
+def require_entitlement(
+    application_id: int,
+    entitlement_id: int,
+    db: Session
+):
+    entitlement = db.scalar(
+        select(Entitlement).where(
+            Entitlement.id == entitlement_id,
+            Entitlement.application_id == application_id
+        )
+    )
+
+    if entitlement is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Entitlement not found"
+        )
+
+    return entitlement
+
+
+@app.post(
+    "/applications/{application_id}/entitlements",
+    response_model=EntitlementResponse,
+    status_code=201
+)
+def create_entitlement(
+    application_id: int,
+    request: EntitlementCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    entitlement = Entitlement(
+        application_id=application_id,
+        code=request.code,
+        name=request.name,
+        description=request.description
+    )
+
+    db.add(entitlement)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Entitlement could not be created"
+        )
+
+    db.refresh(entitlement)
+
+    return entitlement
+
+@app.get(
+    "/applications/{application_id}/entitlements",
+    response_model=list[EntitlementResponse]
+)
+def get_entitlements(
+    application_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    return db.scalars(
+        select(Entitlement)
+        .where(
+            Entitlement.application_id == application_id
+        )
+        .order_by(Entitlement.id)
+    ).all()
+
+@app.get(
+    "/applications/{application_id}/entitlements/{entitlement_id}",
+    response_model=EntitlementResponse
+)
+def get_entitlement(
+    application_id: int,
+    entitlement_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    return require_entitlement(
+        application_id, entitlement_id, db
+    )
+
+@app.patch(
+    "/applications/{application_id}/entitlements/{entitlement_id}",
+    response_model=EntitlementResponse
+)
+def update_entitlement(
+    application_id: int,
+    entitlement_id: int,
+    request: EntitlementUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    entitlement = require_entitlement(
+        application_id, entitlement_id, db
+    )
+
+    update_data = request.model_dump(
+        exclude_unset=True
+    )
+
+    if "name" in update_data and update_data["name"] is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Entitlement name cannot be null"
+        )
+
+    for field, value in update_data.items():
+        setattr(entitlement, field, value)
+
+    db.commit()
+    db.refresh(entitlement)
+
+    return entitlement
+
+
+@app.delete(
+    "/applications/{application_id}/entitlements/{entitlement_id}",
+    status_code=204
+)
+def delete_entitlement(
+    application_id: int,
+    entitlement_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    entitlement = require_entitlement(
+        application_id, entitlement_id, db
+    )
+
+    db.delete(entitlement)
+    db.commit()
+
+    return Response(status_code=204)
+
+def require_application_license(
+    application_id: int,
+    license_id: int,
+    db: Session
+):
+    license_record = db.scalar(
+        select(License).where(
+            License.id == license_id,
+            License.application_id == application_id
+        )
+    )
+
+    if license_record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="License not found"
+        )
+
+    return license_record
+
+@app.post(
+    "/applications/{application_id}/licenses/{license_id}/entitlements",
+    response_model=LicenseEntitlementResponse,
+    status_code=201
+)
+def assign_license_entitlement(
+    application_id: int,
+    license_id: int,
+    request: LicenseEntitlementCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    license_record = require_application_license(
+        application_id, license_id, db
+    )
+
+    require_entitlement(
+        application_id,
+        request.entitlement_id,
+        db
+    )
+
+    if license_record.status == "revoked":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot assign entitlements to a revoked license"
+        )
+
+    assignment = LicenseEntitlement(
+        license_id=license_id,
+        entitlement_id=request.entitlement_id,
+        application_id=application_id
+    )
+
+    db.add(assignment)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Entitlement assignment could not be created"
+        )
+
+    db.refresh(assignment)
+
+    return assignment
+
+@app.get(
+    "/applications/{application_id}/licenses/{license_id}/entitlements",
+    response_model=list[EntitlementResponse]
+)
+def get_license_entitlements(
+    application_id: int,
+    license_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    require_application_license(
+        application_id, license_id, db
+    )
+
+    entitlements = db.scalars(
+        select(Entitlement)
+        .join(
+            LicenseEntitlement,
+            (
+                Entitlement.id ==
+                LicenseEntitlement.entitlement_id
+            ) & (
+                Entitlement.application_id ==
+                LicenseEntitlement.application_id
+            )
+        )
+        .where(
+            LicenseEntitlement.license_id == license_id,
+            LicenseEntitlement.application_id == application_id
+        )
+        .order_by(Entitlement.id)
+    ).all()
+
+    return entitlements
+
+@app.delete(
+    "/applications/{application_id}/licenses/{license_id}/entitlements/{entitlement_id}",
+    status_code=204
+)
+def remove_license_entitlement(
+    application_id: int,
+    license_id: int,
+    entitlement_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    require_owned_application(
+        application_id, current_user, db
+    )
+
+    require_application_license(
+        application_id, license_id, db
+    )
+
+    assignment = db.scalar(
+        select(LicenseEntitlement).where(
+            LicenseEntitlement.license_id == license_id,
+            LicenseEntitlement.entitlement_id == entitlement_id,
+            LicenseEntitlement.application_id == application_id
+        )
+    )
+
+    if assignment is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Entitlement assignment not found"
+        )
+
+    db.delete(assignment)
+    db.commit()
+
+    return Response(status_code=204)
+
+
+@app.post(
+    "/entitlements/verify",
+    response_model=EntitlementVerifyResponse
+)
+def verify_entitlement(
+    request: EntitlementVerifyRequest,
+    response: Response,
+    db: Session = Depends(get_db)
+):
+    response.headers["Cache-Control"] = "no-store"
+
+    entitlement_id = db.scalar(
+        select(Entitlement.id)
+        .select_from(License)
+        .join(
+            LicenseEntitlement,
+            (
+                License.id ==
+                LicenseEntitlement.license_id
+            ) & (
+                License.application_id ==
+                LicenseEntitlement.application_id
+            )
+        )
+        .join(
+            Entitlement,
+            (
+                Entitlement.id ==
+                LicenseEntitlement.entitlement_id
+            ) & (
+                Entitlement.application_id ==
+                LicenseEntitlement.application_id
+            )
+        )
+        .where(
+            *valid_license_conditions(
+                request.application_id,
+                request.license_key
+            ),
+            Entitlement.code ==
+            request.entitlement_code
+        )
+    )
+
+    if entitlement_id is None:
+        return EntitlementVerifyResponse(
+            authorized=False,
+            message="Access denied"
+        )
+
+    return EntitlementVerifyResponse(
+        authorized=True,
+        message="Access granted"
+    )

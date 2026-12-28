@@ -1,4 +1,5 @@
 from sqlalchemy import Integer, String, Text, DateTime, Identity, func, ForeignKey, CheckConstraint
+from sqlalchemy import UniqueConstraint, ForeignKeyConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from datetime import datetime
 from backend.database import Base
@@ -58,10 +59,15 @@ class License(Base):
     __tablename__ = "licenses"
 
     __table_args__ = (
-        CheckConstraint(
-            "status IN ('active', 'revoked', 'suspended')"
-        ),
-    )
+    CheckConstraint(
+        "status IN ('active', 'revoked', 'suspended')"
+    ),
+    UniqueConstraint(
+        "id",
+        "application_id",
+        name="uq_licenses_id_application"
+    ),
+)
 
     id: Mapped[int] = mapped_column(
         Integer, Identity(always=True), primary_key=True
@@ -89,4 +95,92 @@ class License(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=True
+    )
+
+class Entitlement(Base):
+    __tablename__ = "entitlements"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "application_id",
+            "code",
+            name="uq_entitlements_application_code"
+        ),
+        UniqueConstraint(
+            "id",
+            "application_id",
+            name="uq_entitlements_id_application"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        Identity(always=True),
+        primary_key=True
+    )
+
+    application_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("applications.id"),
+        nullable=False
+    )
+
+    code: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False
+    )
+
+    name: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False
+    )
+
+    description: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+class LicenseEntitlement(Base):
+    __tablename__ = "license_entitlements"
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["license_id", "application_id"],
+            ["licenses.id", "licenses.application_id"],
+            name="fk_le_license_application",
+            ondelete="CASCADE"
+        ),
+        ForeignKeyConstraint(
+            ["entitlement_id", "application_id"],
+            ["entitlements.id", "entitlements.application_id"],
+            name="fk_le_entitlement_application",
+            ondelete="CASCADE"
+        ),
+    )
+
+    license_id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True
+    )
+
+    entitlement_id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True
+    )
+
+    application_id: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
     )
