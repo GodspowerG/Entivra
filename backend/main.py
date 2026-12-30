@@ -20,6 +20,9 @@ from backend.models import (User,
 )
 from backend.schemas import (
     LoginRequest,
+    LoginResponse,
+    RegisterResponse,
+    ProfileResponse,
     RegisterRequest,
     ApplicationCreate,
     ApplicationResponse,
@@ -199,7 +202,7 @@ def verify_license(
     )
 
 
-@app.post("/login")
+@app.post("/login", response_model=LoginResponse)
 def login(
     http: Request,
     request: LoginRequest,
@@ -240,7 +243,7 @@ def login(
     }
 
 
-@app.post("/register", status_code=201)
+@app.post("/register", status_code=201, response_model=RegisterResponse)
 def register(request: RegisterRequest, db: Session = Depends(get_db)):
 
     existing_user = db.scalar(
@@ -282,7 +285,7 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
         "email": new_user.email
     } 
 
-@app.get("/me")
+@app.get("/me", response_model=ProfileResponse)
 def get_profile(
     current_user: User = Depends(get_current_user)
 ):

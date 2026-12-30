@@ -121,3 +121,28 @@ class AuthTests(unittest.TestCase):
         for _ in range(5):
             self.assertEqual(guard.begin("demo"), 0)
         self.assertEqual(guard.begin("demo"), 1)
+
+    def test_openapi_account_responses(self):
+        schema = main.app.openapi()
+        for route, method, status, fields in [
+            ("/login", "post", "200", {"access_token", "token_type"}),
+            ("/register", "post", "201", {"user_id", "username", "email", "message"}),
+            ("/me", "get", "200", {"user_id", "username", "email", "created_at"}),
+        ]:
+            response = schema["paths"][route][method]["responses"][status]
+            ref = response["content"]["application/json"]["schema"]["$ref"]
+            model = schema["components"]["schemas"][ref.split("/")[-1]]
+            self.assertEqual(set(model["properties"]), fields)
+
+    def test_protected_api_contract(self):
+        public = {"/", "/status", "/login", "/register", "/licenses/verify", "/entitlements/verify"}
+        for path, methods in main.app.openapi()["paths"].items():
+            for method, operation in methods.items():
+                with self.subTest(path=path, method=method):
+                    if path in public:
+                        self.assertFalse(operation.get("security"))
+                        continue
+                    self.assertEqual(operation["security"], [{"HTTPBearer": []}])
+                    url = path.format(application_id=1, license_id=1, entitlement_id=1)
+                    self.assertEqual(self.client.request(method, url).status_code, 401)
+        self.db.get.assert_not_called()

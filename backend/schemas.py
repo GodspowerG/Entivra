@@ -196,3 +196,22 @@ class EntitlementVerifyRequest(InputModel):
 class EntitlementVerifyResponse(BaseModel):
     authorized: bool
     message: str
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"]
+
+
+class RegisterResponse(BaseModel):
+    message: str
+    user_id: int
+    username: str
+    email: str
+
+
+class ProfileResponse(BaseModel):
+    user_id: int
+    username: str
+    email: str
+    created_at: datetime | None
