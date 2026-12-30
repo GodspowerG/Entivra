@@ -1,0 +1,26 @@
+# Public API rate limits
+
+Each client IP has a separate rolling 60-second window for each POST route.
+The initial limits in backend/rate_limit.py are 10 requests for /login,
+5 for /register, and 60 each for /licenses/verify and /entitlements/verify.
+All attempts count, including invalid requests. Rejected attempts do not
+extend the wait. On HTTP 429, wait the number of seconds in Retry-After
+before trying again. Keep the form available and pause automatic retries.
+
+## Deployment
+
+Run one API worker for these limits. Each process keeps its own counters
+and resets them on restart. Before scaling out, enforce shared limits at
+the gateway or use a shared atomic store. Configure the server to trust
+forwarded client addresses only from known reverse proxies. Clients behind
+one public IP share a quota. Review limits against actual usage before release.
+
+The middleware tracks up to 10,000 active IPs per route. At capacity, new
+IPs receive 429 until space becomes available. Existing clients keep their
+windows. Idle records expire after 60 seconds and are removed on the next
+request to that route.
+
+## Verification
+
+Install requirements.txt and httpx, then run
+`python -m unittest discover -s tests -v` from the repository root.

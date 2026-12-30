@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError
 import jwt
 
+from backend.rate_limit import RateLimitMiddleware
 from backend.database import get_db
 from backend.models import (User, 
     Application, 
@@ -50,6 +51,7 @@ app = FastAPI(
     description="Authentication and software licensing platform for developers.",
     version="0.1.0"
 )
+app.add_middleware(RateLimitMiddleware)
 security = HTTPBearer(auto_error=False)
 
 # Keep password verification on both login paths.

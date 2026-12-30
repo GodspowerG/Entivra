@@ -69,3 +69,11 @@ class AuthTests(unittest.TestCase):
     def test_license_route_uses_shared_function(self):
         routes = [r for r in main.app.routes if getattr(r, "path", None) == "/licenses/verify"]
         self.assertEqual([r.endpoint for r in routes], [main.verify_license])
+
+    def test_login_limit_runs_before_validation_and_database_access(self):
+        with TestClient(main.app, client=("192.0.2.30", 1234)) as client:
+            for _ in range(10):
+                self.assertEqual(client.post("/login", json={}).status_code, 422)
+            response = client.post("/login", json={"username": "demo", "password": "example"})
+            self.assertEqual(response.status_code, 429)
+            self.db.scalar.assert_not_called()
