@@ -24,3 +24,17 @@ request to that route.
 
 Install requirements.txt and httpx, then run
 `python -m unittest discover -s tests -v` from the repository root.
+
+## Login attempts per username
+
+The login route also allows five failed or pending password checks per
+exact username in a rolling minute across IP addresses. The same rule
+applies to unknown usernames. Successful authentication clears recorded
+failures for that username. Database errors release the pending slot.
+A blocked login returns 429 with Retry-After and does not extend the wait.
+The independent IP limit still counts every request.
+
+These in-memory limits can temporarily delay a legitimate user on a shared
+account or IP. Monitor rejection rates and tune before deployment. The
+username guard caps tracked entries at 10,000 and asks new clients to retry
+after one second if full. Use a shared store before adding workers.

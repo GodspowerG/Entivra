@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError
 import jwt
 
+from backend.login_guard import LoginGuard
 from backend.rate_limit import RateLimitMiddleware
 from backend.database import get_db
 from backend.models import (User, 
@@ -52,6 +53,7 @@ app = FastAPI(
     version="0.1.0"
 )
 app.add_middleware(RateLimitMiddleware)
+login_guard = LoginGuard()
 security = HTTPBearer(auto_error=False)
 
 # Keep password verification on both login paths.
@@ -182,16 +184,28 @@ def login(
     db: Session = Depends(get_db)
 ):
 
-    user = db.scalar(
-        select(User).where(User.username == request.username)
-    )
-
-    password_hash = user.password_hash if user is not None else _DUMMY_HASH
-    password_ok = verify_password(request.password, password_hash)
-    if user is None or not password_ok:
+    wait = login_guard.begin(request.username)
+    if wait:
         raise HTTPException(
-            status_code= 401,
-            detail="Invalid username or password"
+            status_code=429,
+            detail="Too many requests. Please try again later.",
+            headers={"Retry-After": str(wait), "Cache-Control": "no-store"},
+        )
+
+    authenticated = None
+    try:
+        user = db.scalar(select(User).where(User.username == request.username))
+        password_hash = user.password_hash if user is not None else _DUMMY_HASH
+        password_ok = verify_password(request.password, password_hash)
+        authenticated = user is not None and password_ok
+    finally:
+        login_guard.finish(request.username, authenticated)
+
+    if not authenticated:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password",
+            headers={"Cache-Control": "no-store"},
         )
     access_token = create_access_token(user.id)
     response.headers["Cache-Control"] = "no-store"

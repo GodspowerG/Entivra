@@ -77,3 +77,47 @@ class AuthTests(unittest.TestCase):
             response = client.post("/login", json={"username": "demo", "password": "example"})
             self.assertEqual(response.status_code, 429)
             self.db.scalar.assert_not_called()
+
+    def test_account_limit_across_clients_and_recovery(self):
+        clock = Mock(return_value=0)
+        body = {"username": "sample", "password": "example"}
+        self.db.scalar.return_value = SimpleNamespace(id=1, password_hash="test")
+        with (patch.object(main, "login_guard", main.LoginGuard(clock=clock)),
+              patch.object(main, "verify_password", return_value=False) as verify,
+              TestClient(main.app, client=("192.0.2.40", 1234)) as first,
+              TestClient(main.app, client=("192.0.2.41", 1234)) as second):
+            for _ in range(5):
+                self.assertEqual(first.post("/login", json=body).status_code, 401)
+            clock.return_value = 15
+            response = second.post("/login", json=body)
+            self.assertEqual(response.status_code, 429)
+            self.assertEqual(response.headers["Retry-After"], "45")
+            self.assertEqual(verify.call_count, 5)
+            self.assertEqual(self.db.scalar.call_count, 5)
+            verify.return_value = True
+            self.assertEqual(second.post("/login", json=dict(body, username="other")).status_code, 200)
+            clock.return_value = 60
+            self.assertEqual(second.post("/login", json=body).status_code, 200)
+
+    def test_unknown_username_has_same_limit(self):
+        self.db.scalar.return_value = None
+        with (patch.object(main, "login_guard", main.LoginGuard()),
+              patch.object(main, "verify_password", return_value=False),
+              TestClient(main.app, client=("192.0.2.42", 1234)) as client):
+            for expected in [401] * 5 + [429]:
+                result = client.post("/login", json={"username": "unknown", "password": "example"})
+                self.assertEqual(result.status_code, expected)
+
+    def test_success_resets_failures_and_errors_release_slots(self):
+        guard = main.LoginGuard(clock=lambda: 0)
+        for _ in range(4):
+            self.assertEqual(guard.begin("demo"), 0)
+            guard.finish("demo", False)
+        self.assertEqual(guard.begin("demo"), 0)
+        self.assertEqual(guard.begin("demo"), 60)
+        guard.finish("demo", None)
+        self.assertEqual(guard.begin("demo"), 0)
+        guard.finish("demo", True)
+        for _ in range(5):
+            self.assertEqual(guard.begin("demo"), 0)
+        self.assertEqual(guard.begin("demo"), 1)
