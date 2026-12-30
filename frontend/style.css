@@ -77,3 +77,25 @@ small{font-size:10px;padding:2px 5px}.metrics{gap:5px;margin:14px 0}.metrics div
 .row{font-size:13px;min-height:50px;grid-template-columns:43% 24% 28% 5%}.row:first-child{font-size:10px}.row span:first-child{gap:5px}.appicon{width:22px;height:22px;font-size:15px}
 }
 @media(max-width:370px){.wide,.appicon{display:none}.line button{margin-left:0}}
+
+/* Account and preview dialogs */
+dialog{width:min(94%,440px);max-height:92dvh;padding:clamp(18px,5vw,32px);background:radial-gradient(ellipse at top left,#113226 0,transparent 42%),#0b100e;box-shadow:0 25px 80px #0009}
+dialog .brand{font-size:14px;gap:10px;margin-bottom:23px}
+dialog .brand svg{width:27px;height:27px}
+dialog h2{font:normal 34px/1.1 Georgia,serif;color:var(--paper)}
+#intro,#hint{font-size:14px;color:#bdcdc4;margin-top:7px}
+#close{line-height:1;width:36px;height:36px;margin:-6px -7px 0 0}
+dialog label{font-size:14px;font-weight:600}
+dialog input{padding:11px 12px;background:#060907;outline-offset:1px;border-radius:7px}
+dialog input:focus{outline:2px solid var(--green)}
+dialog input[aria-invalid=true]{border-color:#ff997e}
+.secret{position:relative}
+.secret input{padding-right:72px}
+#reveal{position:absolute;right:0;top:0;bottom:0;padding:0 14px;color:var(--green);margin:0;font-size:14px}
+dialog .primary{width:100%;margin-top:22px}
+dialog .primary:disabled{opacity:.67;cursor:wait}
+#switch{width:100%;font-size:15px;padding-top:17px;border-top:1px solid var(--border)}
+.error,#notice{font-size:14px}
+.error,#notice[data-error]{color:#ffb098;margin-top:6px}
+dialog p:empty{display:none}
+#details p{border-top:1px solid var(--border);padding-top:12px}
