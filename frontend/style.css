@@ -129,3 +129,21 @@ dialog p:empty{display:none}
 .signed aside .brand{display:none}
 .signed .preview{min-height:68vh}
 @media(max-width:970px){.signed .preview{min-height:0}}
+
+/* Application details */
+#back{color:var(--green);margin-bottom:26px}
+#appTitle{overflow-wrap:anywhere;flex:1 1 55%;outline:none}
+#appId,#length,#descriptionBox span{color:#a9bbb2;font-size:14px}
+#summary{white-space:pre-wrap;overflow-wrap:anywhere;margin:18px 0;line-height:1.65}
+#assigned,.remove p{color:#bfcdc5;font-size:15px}
+.remove{margin-top:36px;border-top:1px solid var(--border);padding:25px 0;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.remove h3{font-size:17px;margin-bottom:4px}
+.danger{border-radius:7px;padding:10px 14px;color:#ffae9f;border:1px solid #94534a;font-weight:bold}
+.danger:hover:enabled{background:#622c25;color:white}
+.danger:disabled{opacity:.55;cursor:not-allowed}
+textarea{font:inherit;color:inherit;width:100%;background:#060907;border:1px solid #526459;border-radius:7px;padding:10px;margin-top:6px;resize:vertical}
+#length{text-align:right}
+#details .actions{flex-wrap:wrap;gap:9px}
+#details .actions button{font-size:14px;padding:10px 12px;flex:auto}
+@media(max-width:740px){#applicationPage{padding:6px}#appTitle{flex-basis:100%}#applicationPage .line button{margin:0}#back{margin-bottom:14px}}
+#appId{margin-top:10px}

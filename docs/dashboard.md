@@ -12,7 +12,7 @@ below use records created in a disposable test database.
   Assigned counts distinct features attached to at least one license,
   regardless of license status. This is a configuration count, not a
   verification of current customer access.
-- Select a row for a summary. New application saves a name to the account.
+- Select a row to [manage an application](applications.md).
   Refresh reloads the totals without reloading the browser tab.
 - Sign out returns to the demo. Reloading the page clears the in-memory
   session. An expired session returns to sign-in on the next API request.

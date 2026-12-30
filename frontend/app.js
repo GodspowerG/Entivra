@@ -19,6 +19,7 @@ function show(title) {
   generation++;
   $('#title').textContent = title;
   form.reset();
+  fields.description.disabled = $('#descriptionBox').hidden = true;
   form.hidden = toggle.hidden = true;
   notice.textContent = '';
   details.replaceChildren();
@@ -29,6 +30,7 @@ dialog.onclose = () => { if (dialog.open) return; generation++; resetFields(); f
 
 function render() {
   if (token) return renderDashboard();
+  clearPage();
   const rows = $('#rows');
   const headings = [
     ['Name','Active licenses','Entitlements'],
@@ -54,20 +56,19 @@ function render() {
     };
     rows.append(row);
   });
-  document.querySelectorAll('.metrics strong').forEach((el,i) => {
+  document.querySelectorAll('#directory .metrics strong').forEach((el,i) => {
     el.textContent = [samples.length,128,12][i];
   });
 }
 document.querySelectorAll('.menu button').forEach((button, i, buttons) => {
   button.onclick = () => {
+    if (token && location.hash.startsWith('#applications/')) history.replaceState(null,'',location.pathname);
     tab = i;
     buttons.forEach(b => b.setAttribute('aria-pressed',String(b === button)));
     $('#heading').textContent = button.textContent;
     render();
   };
 });
-render();
-
 const submit = $('form [type=submit]');
 const reveal = $('#reveal');
 const retryUntil = {login:0, register:0};
@@ -89,7 +90,9 @@ function invalid(input, message) {
   input.setAttribute('aria-invalid','true');
   $('#' + input.name + '-error').textContent = message;
 }
-form.oninput = event => clearError(event.target);
+form.oninput = event => {
+  if (event.target.matches('input')) clearError(event.target);
+};
 reveal.onclick = () => {
   const hidden = fields.password.type === 'password';
   fields.password.type = hidden ? 'text' : 'password';
@@ -108,6 +111,7 @@ function updateSubmit() {
   }
 }
 function openForm(mode) {
+  editing = null;
   const demo = mode === 'demo' || mode === 'application', register = mode === 'register';
   show(mode === 'application' ? 'New application' : demo ? 'New demo application' : register ? 'Create account' : 'Sign in');
   form.hidden = false;
@@ -122,7 +126,11 @@ function openForm(mode) {
   fields.password.autocomplete = register ? 'new-password' : 'current-password';
   $('#hint').hidden = !register;
   updateSubmit();
-  if (mode === 'application') $('#intro').textContent = 'Give your application a name.';
+  if (mode === 'application') {
+    fields.description.disabled = $('#descriptionBox').hidden = false;
+    fields.description.oninput();
+    $('#intro').textContent = 'Give your application a name.';
+  }
   else if (demo) notice.textContent = 'Demo only. Reload the page to reset your preview.';
   else {
     $('#intro').textContent = register ? 'Manage licenses and feature access for your apps.' : 'Access your developer account.';
@@ -147,11 +155,11 @@ function validate(mode, data) {
   return !first;
 }
 
-async function request(path, data, bearer) {
+async function request(path, data, bearer, method = data ? 'POST' : 'GET') {
   let response;
   try {
     response = await fetch(path, {
-      method: data ? 'POST' : 'GET',
+      method,
       headers: {...(bearer ? {Authorization:'Bearer '+bearer} : {}),
                 ...(data ? {'Content-Type':'application/json'} : {})},
       body: data ? JSON.stringify(data) : undefined,
@@ -171,6 +179,9 @@ async function request(path, data, bearer) {
     error.fields = body.detail.map(item => item.loc?.[1]);
     throw error;
   }
+  if (response.status === 404) throw Error('Application unavailable. Refresh the dashboard.');
+  if (response.status === 409 && method === 'DELETE') throw Error('This application still has linked records. Refresh the dashboard.');
+  if (response.status === 204) return null;
   if (response.status === 409) throw Error('Username or email already in use. Try signing in.');
   if (response.status === 401) {
     const error = Error('Invalid username or password.');
@@ -201,6 +212,8 @@ function signout() {
   revision++;
   token = '';
   dashboard = null;
+  history.replaceState(null,'',location.pathname);
+  clearPage();
   if (dialog.open) dialog.close();
   for (const el of ['#title','#details','#intro','#notice']) $(el).replaceChildren();
   sessionView(false);
@@ -214,9 +227,13 @@ function expired() {
 
 function renderDashboard() {
   const apps = dashboard?.applications || [];
+  const selected = apps.find(app => location.hash === '#applications/'+app.id);
+  if (selected) return showPage(selected);
+  clearPage();
+  document.title = 'Dashboard — Entivra';
   const sum = field => apps.reduce((total,app) => total + app[field],0);
   const metrics = [apps.length,sum('active'),sum('entitlements')];
-  document.querySelectorAll('.metrics strong').forEach((el,i) => {
+  document.querySelectorAll('#directory .metrics strong').forEach((el,i) => {
     el.textContent = dashboard ? metrics[i] : '—';
   });
   const rows = $('#rows');
@@ -241,13 +258,7 @@ function renderDashboard() {
     const values = [[app.active,app.entitlements],[app.id,app.licenses],
                     [app.active,app.licenses],[app.entitlements,app.assigned]][tab];
     row.append(name,node('span',values[0]),node('span',values[1]),node('span','›'));
-    row.onclick = () => {
-      show(app.name);
-      $('#intro').textContent = 'Application #'+app.id;
-      if (app.description) details.append(node('p',app.description));
-      details.append(node('p',app.active+' of '+app.licenses+' licenses active'),
-                     node('p',app.assigned+' of '+app.entitlements+' entitlements assigned to at least one license'));
-    };
+    row.onclick = () => { location.hash = 'applications/'+app.id; };
     rows.append(row);
   }
 }
@@ -299,13 +310,19 @@ form.onsubmit = async event => {
     return;
   }
   submit.disabled = true;
-  submit.textContent = {login:'Signing in…',register:'Creating account…',application:'Creating application…'}[mode];
+  submit.textContent = editing ? 'Saving…' : {login:'Signing in…',register:'Creating account…',application:'Creating application…'}[mode];
   try {
     if (mode === 'application') {
-      await request('/applications',{name:data.username.trim()},token);
+      const payload = {name:data.username.trim(), description:data.description.trim() || null};
+      const path = editing ? '/applications/'+editing.id : '/applications';
+      const result = await request(path,payload,token,editing ? 'PATCH' : 'POST');
       if (id !== generation) return;
       dialog.close();
       $('#search').value = '';
+      if (editing && dashboard) {
+        Object.assign(editing,result);
+        renderDashboard();
+      }
       await loadDashboard();
       return;
     }
@@ -325,6 +342,7 @@ form.onsubmit = async event => {
   } catch(error) {
     if (id !== generation) return;
     if (error.expired) { expired(); return; }
+    if (mode === 'application' && error.fields) error.message = 'Check the application name and description.';
     for (const key of error.fields || []) {
       if (['email','username','password'].includes(key)) invalid(fields[key],'Enter a valid '+key+'.');
     }
@@ -332,8 +350,100 @@ form.onsubmit = async event => {
     notice.setAttribute('data-error','');
     notice.textContent = error.message;
     updateSubmit();
+    if (editing) submit.textContent = 'Save changes';
   }
 };
 $('#add').onclick = () => openForm(token ? 'application' : 'demo');
 $('#signin').onclick = () => openForm('login');
 document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => openForm('register'));
+
+let editing = null;
+const appPage = $('#applicationPage');
+const directory = $('#directory');
+const description = fields.description;
+description.oninput = () => {
+  $('#length').textContent = description.value.length + ' / 2000';
+};
+
+function clearPage() {
+  appPage.hidden = true;
+  directory.hidden = false;
+  for (const key of ['appTitle','appId','summary','assigned','policy']) $('#'+key).textContent = '';
+  appPage.querySelectorAll('strong').forEach(el => el.textContent = '');
+  $('#edit').onclick = $('#remove').onclick = null;
+  editing = null;
+}
+
+function showPage(app) {
+  const entering = appPage.hidden;
+  appPage.hidden = false;
+  directory.hidden = true;
+  document.title = app.name+' — Entivra';
+  $('#appTitle').textContent = app.name;
+  $('#appId').textContent = 'Application ID · '+app.id;
+  $('#summary').textContent = app.description || 'No description yet.';
+  appPage.querySelectorAll('strong').forEach((el,i) => {
+    el.textContent = [app.licenses,app.active,app.entitlements][i];
+  });
+  $('#assigned').textContent = app.assigned+' of '+app.entitlements+' entitlements assigned to at least one license.';
+  const linked = app.licenses > 0 || app.entitlements > 0;
+  $('#remove').disabled = linked;
+  $('#policy').textContent = linked
+    ? 'Applications with licenses or entitlements cannot be deleted.'
+    : 'Permanently remove this application from your account.';
+  $('#remove').onclick = () => confirmRemoval(app);
+  $('#edit').onclick = () => {
+    openForm('application');
+    editing = app;
+    $('#title').textContent = 'Edit application';
+    $('#intro').textContent = 'Application ID · '+app.id;
+    fields.username.value = app.name;
+    description.value = app.description || '';
+    description.oninput();
+    submit.textContent = 'Save changes';
+  };
+  if (entering) $('#appTitle').focus({preventScroll:true});
+}
+
+function confirmRemoval(app) {
+  show('Delete application?');
+  $('#intro').textContent = 'Delete “'+app.name+'” (ID '+app.id+') permanently? This cannot be undone.';
+  const cancel = node('button','Cancel','outline');
+  const remove = node('button','Delete permanently','danger');
+  const buttons = node('div','','actions');
+  buttons.append(cancel,remove);
+  details.append(buttons);
+  cancel.onclick = () => dialog.close();
+  cancel.focus();
+  remove.onclick = async () => {
+    const id = generation;
+    remove.disabled = cancel.disabled = true;
+    try {
+      await request('/applications/'+app.id,null,token,'DELETE');
+      if (generation !== id) return;
+      dialog.close();
+      dashboard.applications = dashboard.applications.filter(item => item.id !== app.id);
+      backToList();
+      await loadDashboard();
+    } catch(error) {
+      if (generation !== id) return;
+      if (error.expired) return expired();
+      cancel.disabled = false;
+      notice.textContent = error.message;
+      notice.setAttribute('data-error','');
+      await loadDashboard();
+    }
+  };
+}
+function backToList() {
+  history.replaceState(null,'',location.pathname);
+  render();
+  $('#search').focus({preventScroll:true});
+}
+$('#back').onclick = backToList;
+window.addEventListener('hashchange', () => {
+  if (!token) return;
+  if (dialog.open) dialog.close();
+  renderDashboard();
+});
+render();

@@ -174,5 +174,11 @@ class SecurityFlow(unittest.TestCase):
         self.assertEqual(empty["active"], 0)
         self.assertEqual(first, dict(name="First", id=aid, description=None, licenses=5,
                                      active=2, entitlements=2, assigned=1))
+        self.assertEqual(c.delete(path).status_code, 409)
+        empty_path = f"/applications/{empty['id']}"
+        self.assertEqual(c.patch(empty_path, json={"description": "First draft"}).status_code, 200)
+        self.assertIsNone(c.patch(empty_path, json={"description": None}).json()["description"])
         self.account("newowner")
+        self.assertEqual(c.patch(empty_path, json={"name": "Renamed"}).status_code, 404)
+        self.assertEqual(c.delete(empty_path).status_code, 404)
         self.assertEqual(c.get("/dashboard").json()["applications"], [])

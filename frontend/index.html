@@ -40,6 +40,21 @@
 <div class="person"><b>GG</b>Godspower</div>
 </aside>
 <div class="panel">
+<section id="applicationPage" hidden aria-labelledby="appTitle">
+<button id="back">← Back to dashboard</button>
+<div class="line"><h2 id="appTitle" tabindex="-1"></h2><button class="outline" id="edit">Edit application</button></div>
+<p id="appId"></p>
+<p id="summary"></p>
+<div class="metrics">
+<div><svg><use href="#keys"/></svg>Licenses<strong></strong></div>
+<div><svg><use href="#keys"/></svg>Active licenses<strong></strong></div>
+<div><svg><use href="#controls"/></svg>Entitlements<strong></strong></div>
+</div>
+<p id="assigned"></p>
+<div class="remove"><div><h3>Delete application</h3><p id="policy"></p></div>
+<button class="danger" id="remove">Delete application</button></div>
+</section>
+<div id="directory">
 <div class="line"><h2 id="heading">Overview</h2><small>Demo data</small><button class="primary" id="add">＋ New application</button></div>
 <div class="metrics">
 <div><svg><use href="#apps"/></svg>Applications<strong>3</strong></div>
@@ -53,6 +68,7 @@
 </div>
 <div class="list"><h3 id="listTitle">Applications</h3><div id="rows"></div></div>
 </div>
+</div>
 </section>
 </main>
 <footer class="wrap">Entivra <a href="/docs">API documentation</a></footer>
@@ -65,6 +81,11 @@
 <label id="nameLabel" for="username">Username</label>
 <input name="username" id="username" required maxlength="50" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-error">
 <p class="error" id="username-error"></p>
+<div id="descriptionBox" hidden>
+<label for="description">Description <span>(optional)</span></label>
+<textarea id="description" name="description" rows="4" maxlength="2000" disabled aria-describedby="length"></textarea>
+<p id="length"></p>
+</div>
 <div id="emailBox">
 <label for="email">Email</label>
 <input name="email" id="email" type="email" required maxlength="255" autocomplete="email" aria-describedby="email-error">
