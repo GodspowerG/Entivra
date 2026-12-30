@@ -173,6 +173,13 @@ async function request(path, data, bearer, method = data ? 'POST' : 'GET') {
     retryUntil[path.slice(1)] = Date.now() + wait * 1000;
     throw Error('Too many attempts. Wait before trying again.');
   }
+  if (path.startsWith('/applications/') && !response.ok && [404,409,422].includes(response.status)) {
+    const body = await response.json();
+    if (response.status === 409 && path.endsWith('/entitlements') && !path.includes('/licenses/'))
+      throw Error('Could not create this entitlement. Check that its code is unique.');
+    if (response.status === 422 && path.endsWith('/licenses')) throw Error('Choose a future expiration date.');
+    throw Error(typeof body.detail === 'string' ? body.detail : 'Check the values and try again.');
+  }
   if (response.status === 422) {
     const body = await response.json();
     const error = Error('Check the highlighted fields.');
@@ -366,6 +373,7 @@ description.oninput = () => {
 };
 
 function clearPage() {
+  if (!appPage.hidden) resources.clear();
   appPage.hidden = true;
   directory.hidden = false;
   for (const key of ['appTitle','appId','summary','assigned','policy']) $('#'+key).textContent = '';
@@ -402,6 +410,7 @@ function showPage(app) {
     description.oninput();
     submit.textContent = 'Save changes';
   };
+  resources.open(app.id, entering, tab);
   if (entering) $('#appTitle').focus({preventScroll:true});
 }
 

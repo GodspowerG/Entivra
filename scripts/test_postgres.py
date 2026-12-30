@@ -43,6 +43,8 @@ def main():
             run("alembic", "upgrade", "head")
             run("unittest", "discover", "-s", "tests", "-v")
             run("scripts.migrated_api")
+            if "--browser" in sys.argv:
+                run("scripts.browser_flow")
         finally:
             subprocess.run(ctl + ["-m", "fast", "stop"], check=True)
 

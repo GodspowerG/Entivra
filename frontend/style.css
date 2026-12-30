@@ -147,3 +147,37 @@ textarea{font:inherit;color:inherit;width:100%;background:#060907;border:1px sol
 #details .actions button{font-size:14px;padding:10px 12px;flex:auto}
 @media(max-width:740px){#applicationPage{padding:6px}#appTitle{flex-basis:100%}#applicationPage .line button{margin:0}#back{margin-bottom:14px}}
 #appId{margin-top:10px}
+
+/* Per-application records */
+#resources{margin-top:28px}
+.resourceNav,.recordTools,.record,.recordActions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.resourceNav{border-bottom:1px solid var(--border);gap:20px}
+.resourceNav button{padding:10px 0;border-bottom:2px solid transparent;color:#bed0c7}
+.resourceNav button[aria-pressed=true]{color:var(--green);border-color:var(--green)}
+#reloadRecords{margin-left:auto;font-size:14px}
+.recordTools{margin:20px 0;justify-content:space-between}
+#filterRecords{margin:0;width:min(49%,340px)}
+#resourceStatus,.record p,.hint{color:#b5c7be;font-size:14px}
+.record{justify-content:space-between;border-top:1px solid var(--border);padding:18px 0;overflow-wrap:anywhere}
+.record>div:first-child{flex:1 1 180px;min-width:0}
+.record h3{margin:0 0 4px;font-size:17px;display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.record code{color:#83e9b8;font-size:14px}
+.recordActions{gap:8px}
+.record button,.recordTools button{padding:8px 12px;font-size:14px}
+.record .outline{border-color:#475e53}
+.record button:disabled{opacity:.5;cursor:default}
+.badge{color:#8cf6bd;background:#103728;font-size:12px;border-radius:40px;padding:3px 10px;text-transform:capitalize}
+.badge.suspended{color:#ffce86;background:#422f18}
+.badge.revoked,.badge.expired{color:#ffbbaa;background:#411e1b}
+#details .actions .primary{width:auto;margin:0}
+#details .record p,#details .hint{border:0;margin:5px 0;padding:0}
+#details .record:first-child{margin-top:18px}
+#details .done{display:block;margin:16px auto 0}
+#details textarea[readonly]{font-family:monospace}
+@media(max-width:740px){
+ .resourceNav{gap:12px;font-size:14px}
+ #filterRecords{width:100%}
+ .recordActions{gap:6px}
+ .recordActions button{font-size:13px;padding:9px}
+ #details .record>div:first-child{flex-basis:125px}
+}

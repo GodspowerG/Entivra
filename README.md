@@ -2,9 +2,13 @@
 
 **Every identity. Every entitlement.**
 
-Entivra is a backend authentication, software licensing, and entitlement management platform designed for software developers.
+Entivra is a developer dashboard and REST API for managing software licenses and feature access.
 
 It allows developers to manage their applications, issue software licenses, assign feature permissions, and verify customer access through a REST API.
+
+[Landing page](docs/landing.md) · [Dashboard](docs/dashboard.md) · [Application management](docs/applications.md) · [Beta guide and setup](docs/beta.md)
+
+![Entivra dashboard](docs/licenses.webp)
 
 ## Current Features
 
@@ -73,13 +77,12 @@ Start the development server:
 
 `python -m uvicorn backend.main:app --reload --port 8001`
 
-## Development Status
+## Beta release
 
-Entivra is currently under active development.
-
-The authentication, application management, software licensing, and entitlement authorization systems have been implemented and manually tested.
-
-Upcoming development includes security hardening, automated testing, and deployment.
+The dashboard supports account registration, application management, license
+issuance and status changes, and entitlement assignment. Read the
+[beta guide](docs/beta.md) for local updates, PostgreSQL and browser testing,
+Render deployment and release limitations.
 
 ## Developer
 

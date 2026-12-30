@@ -1,0 +1,42 @@
+# Disposable beta environment. The free database expires after 30 days.
+services:
+  - type: web
+    name: entivra-beta
+    runtime: python
+    plan: free
+    branch: main
+    region: oregon
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: python -m alembic upgrade head && python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /status
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.16"
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "15"
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DB_HOST
+        fromDatabase: {name: entivra-beta-db, property: host}
+      - key: DB_PORT
+        fromDatabase: {name: entivra-beta-db, property: port}
+      - key: DB_USER
+        fromDatabase: {name: entivra-beta-db, property: user}
+      - key: DB_PASSWORD
+        fromDatabase: {name: entivra-beta-db, property: password}
+      - key: DB_NAME
+        fromDatabase: {name: entivra-beta-db, property: database}
+      - key: MIGRATION_DB_USER
+        fromDatabase: {name: entivra-beta-db, property: user}
+      - key: MIGRATION_DB_PASSWORD
+        fromDatabase: {name: entivra-beta-db, property: password}
+databases:
+  - name: entivra-beta-db
+    region: oregon
+    databaseName: entivra
+    user: entivra
+    plan: free
+    ipAllowList: []

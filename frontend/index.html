@@ -7,6 +7,7 @@
 <title>Entivra — Every identity. Every entitlement.</title>
 <link rel="stylesheet" href="/ui/style.css">
 <script defer src="/ui/app.js"></script>
+<script defer src="/ui/resources.js"></script>
 </head>
 <body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
@@ -51,6 +52,19 @@
 <div><svg><use href="#controls"/></svg>Entitlements<strong></strong></div>
 </div>
 <p id="assigned"></p>
+<section id="resources" aria-label="License and entitlement management">
+<div class="resourceNav">
+<button id="licensesTab" aria-pressed="true">Licenses</button>
+<button id="featuresTab" aria-pressed="false">Entitlements</button>
+<button id="reloadRecords">Refresh</button>
+</div>
+<div class="recordTools">
+<input type="search" id="filterRecords" aria-label="Filter records">
+<button class="primary" id="newRecord"></button>
+</div>
+<p id="resourceStatus" role="status"></p>
+<div id="records"></div>
+</section>
 <div class="remove"><div><h3>Delete application</h3><p id="policy"></p></div>
 <button class="danger" id="remove">Delete application</button></div>
 </section>
