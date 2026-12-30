@@ -35,16 +35,6 @@ class Base(DeclarativeBase):
     pass
 
 
-if __name__ == "__main__":
-    from backend.models import User
-
-    with SessionLocal() as session:
-        user = session.get(User, 1)
-
-        print(user.username)
-        print(user.email)
-
-
 def get_db():
     db = SessionLocal()
 

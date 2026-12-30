@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, Response
-from pydantic import BaseModel
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from backend.models import (User,
     LicenseEntitlement
 )
 from backend.schemas import (
+    LoginRequest,
     RegisterRequest,
     ApplicationCreate,
     ApplicationResponse,
@@ -43,17 +45,30 @@ from backend.security import (
 )
 
 
-class LoginRequest(BaseModel):
-    username: str
-    password: str
-
-
 app = FastAPI(
     title="Entivra API",
     description="Authentication and software licensing platform for developers.",
     version="0.1.0"
 )
 security = HTTPBearer(auto_error=False)
+
+# Keep password verification on both login paths.
+_DUMMY_HASH = hash_password("unused-login-placeholder")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc: RequestValidationError):
+    # Raw input and validation context may contain passwords or license keys.
+    errors = [
+        {"loc": error["loc"], "type": error["type"], "msg": "Invalid value"}
+        for error in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errors},
+        headers={"Cache-Control": "no-store"},
+    )
+
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
@@ -158,47 +173,6 @@ def verify_license(
     )
 
 
-def verify_license(
-    request: LicenseVerifyRequest,
-    db: Session = Depends(get_db)
-):
-    key_hash = hash_license_key(
-        request.license_key
-    )
-
-    license_record = db.scalar(
-        select(License).where(
-            License.license_key_hash == key_hash,
-            License.application_id == request.application_id
-        )
-    )
-
-    if license_record is None:
-        return LicenseVerifyResponse(
-            valid=False,
-            message="License is invalid"
-        )
-
-    if license_record.status != "active":
-        return LicenseVerifyResponse(
-            valid=False,
-            message="License is invalid"
-        )
-
-    if (
-        license_record.expires_at is not None
-        and license_record.expires_at <= datetime.now(timezone.utc)
-    ):
-        return LicenseVerifyResponse(
-            valid=False,
-            message="License is invalid"
-        )
-
-    return LicenseVerifyResponse(
-        valid=True,
-        message="License is valid"
-    )
-
 @app.post("/login")
 def login(
     request: LoginRequest,
@@ -210,9 +184,9 @@ def login(
         select(User).where(User.username == request.username)
     )
 
-    if user is None or not verify_password(
-        request.password, user.password_hash
-    ):
+    password_hash = user.password_hash if user is not None else _DUMMY_HASH
+    password_ok = verify_password(request.password, password_hash)
+    if user is None or not password_ok:
         raise HTTPException(
             status_code= 401,
             detail="Invalid username or password"
