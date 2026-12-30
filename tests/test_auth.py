@@ -146,3 +146,12 @@ class AuthTests(unittest.TestCase):
                     url = path.format(application_id=1, license_id=1, entitlement_id=1)
                     self.assertEqual(self.client.request(method, url).status_code, 401)
         self.db.get.assert_not_called()
+
+    def test_landing_page_and_api_content_negotiation(self):
+        response = self.client.get("/", headers={"Accept": "text/html"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["vary"], "Accept")
+        self.assertIn("Every identity.", response.text)
+        self.assertEqual(self.client.get("/").json(), {"message": "Welcome to Entivra"})
+        for asset in ("style.css", "app.js", "identity.webp"):
+            self.assertEqual(self.client.get("/ui/" + asset).status_code, 200)

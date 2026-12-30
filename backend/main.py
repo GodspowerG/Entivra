@@ -1,3 +1,6 @@
+from pathlib import Path as FilePath
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 from typing import Annotated
 from fastapi import Request, Path, FastAPI, Depends, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
@@ -57,6 +60,8 @@ app = FastAPI(
     description="Authentication and software licensing platform for developers.",
     version="0.1.0"
 )
+FRONTEND = FilePath(__file__).resolve().parents[1] / "frontend"
+app.mount("/ui", StaticFiles(directory=FRONTEND), name="ui")
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(AuditMiddleware)
 ResourceId = Annotated[int, Path(gt=0, le=2147483647)]
@@ -128,8 +133,11 @@ def get_current_user(
     return user
 
 @app.get("/")
-def home():
-    return{"message": "Welcome to Entivra"}
+def home(request: Request, response: Response):
+    if "text/html" in request.headers.get("accept", ""):
+        return FileResponse(FRONTEND / "index.html", headers={"Vary": "Accept"})
+    response.headers["Vary"] = "Accept"
+    return {"message": "Welcome to Entivra"}
 
 @app.get("/status")
 def status():

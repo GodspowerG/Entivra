@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#070908">
+<title>Entivra — Every identity. Every entitlement.</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script defer src="/ui/app.js"></script>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="mark" viewBox="0 0 40 40"><path d="M20 2 38 20 20 38 2 20Z M27 13H14V27H27 M14 20H25"/></symbol>
+<symbol id="apps" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8z M2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+<symbol id="keys" viewBox="0 0 24 24"><path d="M10 14a6.5 6.5 0 1 1 3 2L11 18H8v3H3v-4l5-5"/><circle cx="16" cy="8" r="1.4"/></symbol>
+<symbol id="controls" viewBox="0 0 24 24"><path d="M2 5h4m4 0h12M2 12h12m4 0h4M2 19h6m4 0h10"/><circle cx="8" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></symbol>
+<symbol id="home" viewBox="0 0 24 24"><path d="M2 11 12 2l10 9M5 9v12h5v-7h4v7h5V9"/></symbol>
+</svg>
+<header><div class="wrap">
+<a href="/" class="brand"><svg><use href="#mark"/></svg>ENTIVRA</a>
+<nav><a href="#features">Features</a><a href="/docs">Docs</a><button id="signin">Sign in</button><button data-start class="outline">Get started</button></nav>
+</div></header>
+<main>
+<section class="hero wrap">
+<div><h1>Every identity.<br><em>Every entitlement.</em></h1>
+<p>Manage software licenses and control<br class="wide"> which features each customer can use.</p>
+<div class="actions"><button data-start class="primary">Get started <span>→</span></button><a class="outline" href="/docs">View API docs</a></div></div>
+<div class="art" role="img" aria-label="An identity card connects to a license key that unlocks two features and leaves one locked."></div>
+</section>
+<section id="features" class="wrap preview" aria-label="Interactive dashboard preview">
+<aside>
+<div class="brand"><svg><use href="#mark"/></svg>ENTIVRA</div>
+<div class="menu">
+<button aria-pressed="true"><svg><use href="#home"/></svg>Overview</button>
+<button><svg><use href="#apps"/></svg>Applications</button>
+<button><svg><use href="#keys"/></svg>Licenses</button>
+<button><svg><use href="#controls"/></svg>Entitlements</button>
+</div>
+<div class="person"><b>GG</b>Godspower</div>
+</aside>
+<div class="panel">
+<div class="line"><h2 id="heading">Overview</h2><small>Demo data</small><button class="primary" id="add">＋ New application</button></div>
+<div class="metrics">
+<div><svg><use href="#apps"/></svg>Applications<strong>3</strong></div>
+<div><svg><use href="#keys"/></svg>Active licenses<strong>128</strong></div>
+<div><svg><use href="#controls"/></svg>Entitlements<strong>12</strong></div>
+</div>
+<div class="list"><h3 id="listTitle">Applications</h3><div id="rows"></div></div>
+</div>
+</section>
+</main>
+<footer class="wrap">Entivra <a href="/docs">API documentation</a></footer>
+<dialog aria-labelledby="title">
+<button id="close" aria-label="Close">×</button>
+<h2 id="title"></h2>
+<form>
+<label id="nameLabel"><span>Username</span><input name="username" required maxlength="50" autocomplete="username"></label>
+<label>Email<input name="email" type="email" required maxlength="255" autocomplete="email"></label>
+<label>Password<input name="password" type="password" required maxlength="128"></label>
+<button class="primary" type="submit">Continue</button>
+</form>
+<p id="notice" role="status"></p>
+<div id="details"></div>
+<button id="switch"></button>
+</dialog>
+</body></html>
