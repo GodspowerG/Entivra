@@ -25,9 +25,10 @@ function show(title) {
   if (!dialog.open) dialog.showModal();
 }
 $('#close').onclick = () => dialog.close();
-dialog.onclose = () => { generation++; resetFields(); form.reset(); details.replaceChildren(); };
+dialog.onclose = () => { if (dialog.open) return; generation++; resetFields(); form.reset(); details.replaceChildren(); };
 
 function render() {
+  if (token) return renderDashboard();
   const rows = $('#rows');
   const headings = [
     ['Name','Active licenses','Entitlements'],
@@ -53,7 +54,9 @@ function render() {
     };
     rows.append(row);
   });
-  $('.metrics strong').textContent = samples.length;
+  document.querySelectorAll('.metrics strong').forEach((el,i) => {
+    el.textContent = [samples.length,128,12][i];
+  });
 }
 document.querySelectorAll('.menu button').forEach((button, i, buttons) => {
   button.onclick = () => {
@@ -101,15 +104,16 @@ function updateSubmit() {
     submit.textContent = 'Try again in ' + seconds + 's';
     timer = setInterval(updateSubmit, 1000);
   } else {
-    submit.textContent = {login:'Sign in',register:'Create account',demo:'Add to preview'}[mode];
+    submit.textContent = {login:'Sign in',register:'Create account',demo:'Add to preview',application:'Create application'}[mode];
   }
 }
 function openForm(mode) {
-  const demo = mode === 'demo', register = mode === 'register';
-  show(demo ? 'New demo application' : register ? 'Create account' : 'Sign in');
+  const demo = mode === 'demo' || mode === 'application', register = mode === 'register';
+  show(mode === 'application' ? 'New application' : demo ? 'New demo application' : register ? 'Create account' : 'Sign in');
   form.hidden = false;
   form.dataset.mode = mode;
   $('#nameLabel').textContent = demo ? 'Application name' : 'Username';
+  fields.username.maxLength = demo ? 100 : 50;
   fields.username.autocomplete = demo ? 'off' : 'username';
   fields.username.minLength = register ? 3 : 1;
   fields.email.disabled = $('#emailBox').hidden = !register;
@@ -118,7 +122,8 @@ function openForm(mode) {
   fields.password.autocomplete = register ? 'new-password' : 'current-password';
   $('#hint').hidden = !register;
   updateSubmit();
-  if (demo) notice.textContent = 'Demo only. Reload the page to reset your preview.';
+  if (mode === 'application') $('#intro').textContent = 'Give your application a name.';
+  else if (demo) notice.textContent = 'Demo only. Reload the page to reset your preview.';
   else {
     $('#intro').textContent = register ? 'Manage licenses and feature access for your apps.' : 'Access your developer account.';
     toggle.hidden = false;
@@ -130,7 +135,7 @@ function openForm(mode) {
 
 function validate(mode, data) {
   const register = mode === 'register';
-  if (!data.username.trim()) invalid(fields.username, mode === 'demo' ? 'Enter a name.' : 'Enter your username.');
+  if (!data.username.trim()) invalid(fields.username, ['application','demo'].includes(mode) ? 'Enter a name.' : 'Enter your username.');
   else if (register && (data.username.trim() !== data.username || [...data.username].length < 3))
     invalid(fields.username, 'Use at least 3 characters with no spaces at either end.');
   if (register && !fields.email.validity.valid) invalid(fields.email,'Enter a valid email address.');
@@ -147,7 +152,8 @@ async function request(path, data, bearer) {
   try {
     response = await fetch(path, {
       method: data ? 'POST' : 'GET',
-      headers: bearer ? {Authorization:'Bearer '+bearer} : {'Content-Type':'application/json'},
+      headers: {...(bearer ? {Authorization:'Bearer '+bearer} : {}),
+                ...(data ? {'Content-Type':'application/json'} : {})},
       body: data ? JSON.stringify(data) : undefined,
       cache: 'no-store', signal: AbortSignal.timeout(15000)
     });
@@ -174,33 +180,108 @@ async function request(path, data, bearer) {
   if (!response.ok) throw Error('Service unavailable. Please try again.');
   return response.json();
 }
-function signout() {
-  token = '';
-  $('#signin').textContent = 'Sign in';
-  document.querySelectorAll('[data-start]').forEach(b => b.firstChild.textContent = 'Get started ');
+let dashboard = null, revision = 0;
+const live = $('#live');
+const refresh = $('#refresh');
+
+function sessionView(signedIn) {
+  document.body.classList.toggle('signed',signedIn);
+  document.title = signedIn ? 'Dashboard — Entivra' : 'Entivra — Every identity. Every entitlement.';
+  $('.hero').hidden = $('nav').hidden = $('.line small').hidden = signedIn;
+  live.hidden = $('#tools').hidden = !signedIn;
+  $('#features').setAttribute('aria-label',signedIn ? 'Developer dashboard' : 'Interactive dashboard preview');
+  $('.person').replaceChildren(node('b',signedIn ? '…' : 'GG'),signedIn ? '' : 'Godspower');
+  $('#owner').textContent = '';
+  $('#search').value = '';
+  $('#status').textContent = '';
+  $('.menu button').click();
+  window.scrollTo(0,0);
 }
-async function account() {
-  show('Your applications');
-  const id = generation;
-  toggle.hidden = false;
-  toggle.textContent = 'Sign out';
-  toggle.onclick = () => { signout(); dialog.close(); };
-  notice.textContent = 'Loading…';
-  try {
-    const [profile,apps] = await Promise.all([request('/me',null,token), request('/applications',null,token)]);
-    if (id !== generation) return;
-    $('#intro').textContent = 'Signed in as '+profile.username;
-    notice.textContent = apps.length ? apps.length+' applications' : 'No applications yet.';
-    apps.forEach(app => details.append(node('p',app.name)));
-  } catch(error) {
-    if (id !== generation) return;
-    if (error.expired) {
-      signout();
-      openForm('login');
-      notice.textContent = 'Session expired. Sign in again.';
-    } else notice.textContent = error.message;
+function signout() {
+  revision++;
+  token = '';
+  dashboard = null;
+  if (dialog.open) dialog.close();
+  for (const el of ['#title','#details','#intro','#notice']) $(el).replaceChildren();
+  sessionView(false);
+  $('#signin').focus();
+}
+function expired() {
+  signout();
+  openForm('login');
+  notice.textContent = 'Session expired. Sign in again.';
+}
+
+function renderDashboard() {
+  const apps = dashboard?.applications || [];
+  const sum = field => apps.reduce((total,app) => total + app[field],0);
+  const metrics = [apps.length,sum('active'),sum('entitlements')];
+  document.querySelectorAll('.metrics strong').forEach((el,i) => {
+    el.textContent = dashboard ? metrics[i] : '—';
+  });
+  const rows = $('#rows');
+  rows.replaceChildren();
+  $('#listTitle').textContent = ['Applications','Application directory','License summary','Feature access'][tab];
+  if (!dashboard) return;
+  const query = $('#search').value.trim().toLowerCase();
+  const matches = apps.filter(app => app.name.toLowerCase().includes(query));
+  if (!matches.length) {
+    rows.append(node('p',apps.length ? 'No matching applications. Try a different name.' :
+      'No applications yet. Select New application to create your first one.','empty'));
+    return;
+  }
+  const labels = node('div','','row');
+  const columns = [['Active licenses','Entitlements'],['App ID','Licenses'],['Active','Total'],['Defined','Assigned']][tab];
+  for (const label of ['Name',...columns,'']) labels.append(node('span',label));
+  rows.append(labels);
+  for (const app of matches) {
+    const row = node('button','','row');
+    const name = node('span',app.name);
+    name.prepend(node('b',Array.from(app.name)[0].toUpperCase(),'appicon'));
+    const values = [[app.active,app.entitlements],[app.id,app.licenses],
+                    [app.active,app.licenses],[app.entitlements,app.assigned]][tab];
+    row.append(name,node('span',values[0]),node('span',values[1]),node('span','›'));
+    row.onclick = () => {
+      show(app.name);
+      $('#intro').textContent = 'Application #'+app.id;
+      if (app.description) details.append(node('p',app.description));
+      details.append(node('p',app.active+' of '+app.licenses+' licenses active'),
+                     node('p',app.assigned+' of '+app.entitlements+' entitlements assigned to at least one license'));
+    };
+    rows.append(row);
   }
 }
+async function loadDashboard() {
+  const id = ++revision;
+  refresh.disabled = true;
+  $('#status').textContent = 'Loading dashboard…';
+  try {
+    const result = await request('/dashboard',null,token);
+    if (revision !== id) return;
+    dashboard = result;
+    const name = result.username;
+    $('#owner').textContent = name;
+    $('.person').replaceChildren(node('b',Array.from(name).slice(0,2).join('').toUpperCase()),node('span',name));
+    $('#status').textContent = 'Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+    renderDashboard();
+  } catch(error) {
+    if (revision !== id) return;
+    if (error.expired) expired();
+    else $('#status').textContent = 'Could not update data. Select Refresh to retry.';
+  } finally {
+    if (revision === id) refresh.disabled = false;
+  }
+}
+$('header .brand').onclick = event => {
+  if (!token) return;
+  event.preventDefault();
+  $('#search').value = '';
+  $('.menu button').click();
+  loadDashboard();
+};
+$('#logout').onclick = signout;
+refresh.onclick = loadDashboard;
+$('#search').oninput = renderDashboard;
 form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
@@ -218,8 +299,16 @@ form.onsubmit = async event => {
     return;
   }
   submit.disabled = true;
-  submit.textContent = mode === 'login' ? 'Signing in…' : 'Creating account…';
+  submit.textContent = {login:'Signing in…',register:'Creating account…',application:'Creating application…'}[mode];
   try {
+    if (mode === 'application') {
+      await request('/applications',{name:data.username.trim()},token);
+      if (id !== generation) return;
+      dialog.close();
+      $('#search').value = '';
+      await loadDashboard();
+      return;
+    }
     const result = await request('/'+mode,data);
     if (id !== generation || !dialog.open) return;
     if (mode === 'register') {
@@ -230,11 +319,12 @@ form.onsubmit = async event => {
       return;
     }
     token = result.access_token;
-    $('#signin').textContent = 'Account';
-    document.querySelectorAll('[data-start]').forEach(b => b.firstChild.textContent = 'My apps ');
-    account();
+    dialog.close();
+    sessionView(true);
+    loadDashboard();
   } catch(error) {
     if (id !== generation) return;
+    if (error.expired) { expired(); return; }
     for (const key of error.fields || []) {
       if (['email','username','password'].includes(key)) invalid(fields[key],'Enter a valid '+key+'.');
     }
@@ -244,6 +334,6 @@ form.onsubmit = async event => {
     updateSubmit();
   }
 };
-$('#add').onclick = () => openForm('demo');
-$('#signin').onclick = () => token ? account() : openForm('login');
-document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => token ? account() : openForm('register'));
+$('#add').onclick = () => openForm(token ? 'application' : 'demo');
+$('#signin').onclick = () => openForm('login');
+document.querySelectorAll('[data-start]').forEach(b => b.onclick = () => openForm('register'));

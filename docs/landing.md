@@ -7,10 +7,10 @@ returns the original JSON welcome message to clients that do not request HTML.
 The frontend assets live in frontend/ and require no Node build.
 
 The dashboard preview uses sample records. Adding an application there only
-changes the current page. Registration and login use the real API. The account
-dialog lists the signed-in user's applications. The access token stays in
+changes the current page. Registration and login use the real API. The developer
+dashboard lists the signed-in user's applications. The access token stays in
 memory until sign-out or reload. Signing out does not revoke the token on the
-server. Administrative editing is outside this landing page.
+server. See the [signed-in dashboard](dashboard.md) for account features.
 
 ## Desktop
 ![Desktop landing page](landing-desktop.webp)
@@ -26,8 +26,8 @@ server. Administrative editing is outside this landing page.
 
 Registration keeps the username for sign-in and clears the password. If the
 API returns a rate limit, the submit button counts down using Retry-After.
-The account dialog checks the signed-in profile and applications on each
-open. A 401 from either request clears the in-memory session and displays
+The dashboard checks the account and application totals on each
+refresh. A 401 from a protected request clears the in-memory session and displays
 the sign-in form again. The page does not refresh expired tokens silently.
 
 ### Browser regression checklist
@@ -36,8 +36,8 @@ Use an isolated test database. Open the registration form, submit empty
 values, and check all three inline errors. Register a fresh username and
 verify that the password is cleared. Try duplicate registration and check
 the conflict message. Toggle password visibility, sign in with an incorrect
-password, then sign in successfully. Confirm that the account dialog shows
-the correct profile and excludes demo data. Close it, let the test session
-expire and reopen Account. Check that sign-in is offered again. Sign back
+password, then sign in successfully. Confirm that the dashboard shows
+the correct profile and excludes demo data. Let the test session
+expire and select Refresh. Check that sign-in is offered again. Sign back
 in and sign out. Confirm that the login cooldown disables submission and
 that switching dialogs does not erase the remaining wait.

@@ -6,7 +6,7 @@ from fastapi import Request, Path, FastAPI, Depends, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import select, func
 from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from backend.audit import AuditMiddleware
@@ -24,6 +24,7 @@ from backend.models import (User,
 from backend.schemas import (
     LoginRequest,
     LoginResponse,
+    DashboardResponse,
     RegisterResponse,
     ProfileResponse,
     RegisterRequest,
@@ -989,3 +990,52 @@ def verify_entitlement(
         authorized=True,
         message="Access granted"
     )
+
+
+@app.get("/dashboard", response_model=DashboardResponse)
+def dashboard(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Aggregate each child table separately to avoid multiplying counts."""
+    response.headers["Cache-Control"] = "no-store"
+    now = datetime.now(timezone.utc)
+    owned = select(Application.id).where(Application.user_id == current_user.id)
+
+    def grouped(model, *columns):
+        return (
+            select(model.application_id, *columns)
+            .where(model.application_id.in_(owned))
+            .group_by(model.application_id)
+            .subquery()
+        )
+
+    licenses = grouped(
+        License,
+        func.count().label("total"),
+        func.count().filter(
+            License.status == "active",
+            License.expires_at.is_(None) | (License.expires_at > now),
+        ).label("active"),
+    )
+    features = grouped(Entitlement, func.count().label("total"))
+    linked = grouped(
+        LicenseEntitlement,
+        func.count(LicenseEntitlement.entitlement_id.distinct()).label("total"),
+    )
+    query = (
+        select(
+            Application.id, Application.name, Application.description,
+            func.coalesce(licenses.c.total, 0).label("licenses"),
+            func.coalesce(licenses.c.active, 0).label("active"),
+            func.coalesce(features.c.total, 0).label("entitlements"),
+            func.coalesce(linked.c.total, 0).label("assigned"),
+        )
+        .outerjoin(licenses, licenses.c.application_id == Application.id)
+        .outerjoin(features, features.c.application_id == Application.id)
+        .outerjoin(linked, linked.c.application_id == Application.id)
+        .where(Application.user_id == current_user.id)
+        .order_by(Application.id.desc())
+    )
+    return {"username": current_user.username, "applications": db.execute(query).mappings().all()}

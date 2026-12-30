@@ -215,3 +215,18 @@ class ProfileResponse(BaseModel):
     username: str
     email: str
     created_at: datetime | None
+
+
+class DashboardApplication(BaseModel):
+    id: int
+    name: str
+    description: str | None
+    licenses: int
+    active: int
+    entitlements: int
+    assigned: int
+
+
+class DashboardResponse(BaseModel):
+    username: str
+    applications: list[DashboardApplication]

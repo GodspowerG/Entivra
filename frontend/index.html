@@ -19,6 +19,7 @@
 <header><div class="wrap">
 <a href="/" class="brand"><svg><use href="#mark"/></svg>ENTIVRA</a>
 <nav><a href="#features">Features</a><a href="/docs">Docs</a><button id="signin">Sign in</button><button data-start class="outline">Get started</button></nav>
+<div id="live" hidden><span id="owner"></span><a href="/docs" target="_blank" rel="noopener">Docs</a><button id="logout" class="outline">Sign out</button></div>
 </div></header>
 <main>
 <section class="hero wrap">
@@ -44,6 +45,11 @@
 <div><svg><use href="#apps"/></svg>Applications<strong>3</strong></div>
 <div><svg><use href="#keys"/></svg>Active licenses<strong>128</strong></div>
 <div><svg><use href="#controls"/></svg>Entitlements<strong>12</strong></div>
+</div>
+<div id="tools" hidden>
+<input type="search" id="search" placeholder="Search applications" aria-label="Search applications">
+<span id="status" role="status"></span>
+<button id="refresh">Refresh</button>
 </div>
 <div class="list"><h3 id="listTitle">Applications</h3><div id="rows"></div></div>
 </div>

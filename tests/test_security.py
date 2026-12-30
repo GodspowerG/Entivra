@@ -147,3 +147,32 @@ class SecurityFlow(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         event = json.loads(logs.records[-1].getMessage())
         self.assertEqual((event["route"], event["status"]), ("/register", 429))
+
+    def test_dashboard_counts_and_owner_isolation(self):
+        from datetime import datetime, timezone, timedelta
+        from backend.models import License
+        c = self.client
+        self.account("dashboard")
+        self.assertEqual(c.get("/dashboard").json()["applications"], [])
+        aid = c.post("/applications", json={"name": "First"}).json()["id"]
+        path = f"/applications/{aid}"
+        ids = [c.post(path+"/licenses", json={}).json()["id"] for _ in range(5)]
+        for lid, status in zip(ids, ["suspended", "revoked"]):
+            self.assertEqual(c.patch(f"{path}/licenses/{lid}/status", json={"status":status}).status_code, 200)
+        from contextlib import contextmanager
+        with contextmanager(main.app.dependency_overrides[main.get_db])() as db:
+            db.get(License, ids[2]).expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+            db.commit()
+        for code in ("export", "upload"):
+            fid = c.post(path+"/entitlements", json={"code":code, "name":code}).json()["id"]
+        for lid in ids[3:]:
+            self.assertEqual(c.post(f"{path}/licenses/{lid}/entitlements", json={"entitlement_id":fid}).status_code, 201)
+        c.post("/applications", json={"name":"Empty"})
+        result = c.get("/dashboard")
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        empty, first = result.json()["applications"]
+        self.assertEqual(empty["active"], 0)
+        self.assertEqual(first, dict(name="First", id=aid, description=None, licenses=5,
+                                     active=2, entitlements=2, assigned=1))
+        self.account("newowner")
+        self.assertEqual(c.get("/dashboard").json()["applications"], [])
