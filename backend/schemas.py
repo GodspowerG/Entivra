@@ -1,31 +1,65 @@
 from pydantic import BaseModel, EmailStr, Field
-from pydantic import ConfigDict
+from pydantic import ConfigDict, field_validator, model_validator
 from datetime import datetime
 from typing import Literal
 from pydantic import AwareDatetime
 
-class LoginRequest(BaseModel):
+class InputModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("*")
+    @classmethod
+    def check_text(cls, value):
+        if isinstance(value, str) and "\x00" in value:
+            raise ValueError("Null characters are not allowed")
+        return value
+
+
+class UpdateModel(InputModel):
+    @model_validator(mode="after")
+    def check_fields(self):
+        if not self.model_fields_set or ("name" in self.model_fields_set and self.name is None):
+            raise ValueError("Supply a change and a non-null name if included")
+        return self
+
+
+class LoginRequest(InputModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Field(min_length=1, max_length=50)
     password: str = Field(min_length=1, max_length=128)
 
 
-class RegisterRequest(BaseModel):
+class RegisterRequest(InputModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Field(min_length=3, max_length=50)
     email: EmailStr = Field(max_length=255)
     password: str = Field(min_length=8, max_length=128)
 
-class ApplicationCreate(BaseModel):
+    @field_validator("username")
+    @classmethod
+    def check_username(cls, value):
+        if value != value.strip() or not value.isprintable():
+            raise ValueError("Invalid username")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value):
+        if not value.strip():
+            raise ValueError("Blank password")
+        return value
+
+
+class ApplicationCreate(InputModel):
     model_config = ConfigDict(
         extra="forbid",
         str_strip_whitespace=True
     )
 
     name: str = Field(min_length=1, max_length=100)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=2000)
 
 class ApplicationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -36,7 +70,7 @@ class ApplicationResponse(BaseModel):
     description: str | None
     created_at: datetime | None
 
-class ApplicationUpdate(BaseModel):
+class ApplicationUpdate(UpdateModel):
     model_config = ConfigDict(
         extra="forbid",
         str_strip_whitespace=True
@@ -48,9 +82,9 @@ class ApplicationUpdate(BaseModel):
         max_length=100
     )
 
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=2000)
 
-class LicenseCreate(BaseModel):
+class LicenseCreate(InputModel):
     model_config = ConfigDict(extra="forbid")
 
     expires_at: AwareDatetime | None = None
@@ -70,14 +104,14 @@ class LicenseCreateResponse(LicenseResponse):
     license_key: str
 
 
-class LicenseVerifyRequest(BaseModel):
+class LicenseVerifyRequest(InputModel):
     model_config = ConfigDict(extra="forbid")
 
-    application_id: int = Field(gt=0)
+    application_id: int = Field(strict=True, gt=0, le=2147483647)
     license_key: str = Field(min_length=1, max_length=128)
 
 
-class LicenseStatusUpdate(BaseModel):
+class LicenseStatusUpdate(InputModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["active", "suspended", "revoked"]
@@ -88,7 +122,7 @@ class LicenseVerifyResponse(BaseModel):
     message: str
 
 
-class EntitlementCreate(BaseModel):
+class EntitlementCreate(InputModel):
     model_config = ConfigDict(
         extra="forbid",
         str_strip_whitespace=True
@@ -100,7 +134,7 @@ class EntitlementCreate(BaseModel):
         pattern=r"^[a-z][a-z0-9_]*$"
     )
     name: str = Field(min_length=1, max_length=100)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=2000)
 
 
 class EntitlementResponse(BaseModel):
@@ -114,7 +148,7 @@ class EntitlementResponse(BaseModel):
     created_at: datetime
 
 
-class EntitlementUpdate(BaseModel):
+class EntitlementUpdate(UpdateModel):
     model_config = ConfigDict(
         extra="forbid",
         str_strip_whitespace=True
@@ -125,13 +159,13 @@ class EntitlementUpdate(BaseModel):
         min_length=1,
         max_length=100
     )
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=2000)
 
 
-class LicenseEntitlementCreate(BaseModel):
+class LicenseEntitlementCreate(InputModel):
     model_config = ConfigDict(extra="forbid")
 
-    entitlement_id: int = Field(gt=0)
+    entitlement_id: int = Field(strict=True, gt=0, le=2147483647)
 
 
 class LicenseEntitlementResponse(BaseModel):
@@ -142,10 +176,10 @@ class LicenseEntitlementResponse(BaseModel):
     application_id: int
     created_at: datetime
 
-class EntitlementVerifyRequest(BaseModel):
+class EntitlementVerifyRequest(InputModel):
     model_config = ConfigDict(extra="forbid")
 
-    application_id: int = Field(gt=0)
+    application_id: int = Field(strict=True, gt=0, le=2147483647)
 
     license_key: str = Field(
         min_length=1,

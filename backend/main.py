@@ -1,10 +1,12 @@
-from fastapi import FastAPI, Depends, HTTPException, Response
+from typing import Annotated
+from fastapi import Request, Path, FastAPI, Depends, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from datetime import datetime, timezone
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from backend.audit import AuditMiddleware
 import jwt
 
 from backend.login_guard import LoginGuard
@@ -53,6 +55,8 @@ app = FastAPI(
     version="0.1.0"
 )
 app.add_middleware(RateLimitMiddleware)
+app.add_middleware(AuditMiddleware)
+ResourceId = Annotated[int, Path(gt=0, le=2147483647)]
 login_guard = LoginGuard()
 security = HTTPBearer(auto_error=False)
 
@@ -60,12 +64,26 @@ security = HTTPBearer(auto_error=False)
 _DUMMY_HASH = hash_password("unused-login-placeholder")
 
 
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request, exc):
+    conflict = isinstance(exc, IntegrityError)
+    return JSONResponse(
+        status_code=409 if conflict else 503,
+        content={"detail": "Data conflict" if conflict else "Database request failed"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request, exc: RequestValidationError):
     # Raw input and validation context may contain passwords or license keys.
     errors = [
-        {"loc": error["loc"], "type": error["type"], "msg": "Invalid value"}
-        for error in exc.errors()
+        {
+            "loc": error["loc"][:1] if error["type"] == "extra_forbidden" else error["loc"],
+            "type": error["type"],
+            "msg": "Invalid value",
+        }
+        for error in exc.errors()[:10]
     ]
     return JSONResponse(
         status_code=422,
@@ -75,6 +93,7 @@ async def validation_error_handler(request, exc: RequestValidationError):
 
 
 def get_current_user(
+    http: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db)
 ):
@@ -102,6 +121,7 @@ def get_current_user(
     if user is None:
         raise credentials_exception
 
+    http.state.actor_id = user.id
     return user
 
 @app.get("/")
@@ -113,7 +133,7 @@ def status():
     return{"status": "Online", "application": "Entivra"}
 
 def valid_license_conditions(
-    application_id: int,
+    application_id: ResourceId,
     license_key: str
 ):
     key_hash = hash_license_key(license_key)
@@ -133,7 +153,7 @@ def valid_license_conditions(
 
 
 def find_valid_license(
-    application_id: int,
+    application_id: ResourceId,
     license_key: str,
     db: Session
 ) -> License | None:
@@ -153,6 +173,7 @@ def find_valid_license(
     response_model=LicenseVerifyResponse
 )
 def verify_license(
+    http: Request,
     request: LicenseVerifyRequest,
     response: Response,
     db: Session = Depends(get_db)
@@ -165,6 +186,7 @@ def verify_license(
         db
     )
 
+    http.state.decision = "denied" if license_record is None else "allowed"
     if license_record is None:
         return LicenseVerifyResponse(
             valid=False,
@@ -179,6 +201,7 @@ def verify_license(
 
 @app.post("/login")
 def login(
+    http: Request,
     request: LoginRequest,
     response: Response,
     db: Session = Depends(get_db)
@@ -207,6 +230,7 @@ def login(
             detail="Invalid username or password",
             headers={"Cache-Control": "no-store"},
         )
+    http.state.actor_id = user.id
     access_token = create_access_token(user.id)
     response.headers["Cache-Control"] = "no-store"
 
@@ -297,7 +321,7 @@ def create_application(
     response_model=ApplicationResponse
 )
 def get_application(
-    application_id: int,
+    application_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -337,7 +361,7 @@ def get_applications(
     response_model=ApplicationResponse
 )
 def update_application(
-    application_id: int,
+    application_id: ResourceId,
     request: ApplicationUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -357,12 +381,6 @@ def update_application(
 
     update_data = request.model_dump(exclude_unset=True)
 
-    if "name" in update_data and update_data["name"] is None:
-        raise HTTPException(
-            status_code=422,
-            detail="Application name cannot be null"
-        )
-
     for field, value in update_data.items():
         setattr(application, field, value)
 
@@ -376,7 +394,7 @@ def update_application(
     status_code=204
 )
 def delete_application(
-    application_id: int,
+    application_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -412,7 +430,7 @@ def delete_application(
     status_code=201
 )
 def create_license(
-    application_id: int,
+    application_id: ResourceId,
     request: LicenseCreate,
     response: Response,
     current_user: User = Depends(get_current_user),
@@ -477,7 +495,7 @@ def create_license(
     response_model=list[LicenseResponse]
 )
 def get_licenses(
-    application_id: int,
+    application_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -507,8 +525,8 @@ def get_licenses(
     response_model=LicenseResponse
 )
 def get_license(
-    application_id: int,
-    license_id: int,
+    application_id: ResourceId,
+    license_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -538,8 +556,8 @@ def get_license(
     response_model=LicenseResponse
 )
 def update_license_status(
-    application_id: int,
-    license_id: int,
+    application_id: ResourceId,
+    license_id: ResourceId,
     request: LicenseStatusUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -581,7 +599,7 @@ def update_license_status(
     return license_record
 
 def require_owned_application(
-    application_id: int,
+    application_id: ResourceId,
     current_user: User,
     db: Session
 ):
@@ -602,8 +620,8 @@ def require_owned_application(
 
 
 def require_entitlement(
-    application_id: int,
-    entitlement_id: int,
+    application_id: ResourceId,
+    entitlement_id: ResourceId,
     db: Session
 ):
     entitlement = db.scalar(
@@ -628,7 +646,7 @@ def require_entitlement(
     status_code=201
 )
 def create_entitlement(
-    application_id: int,
+    application_id: ResourceId,
     request: EntitlementCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -664,7 +682,7 @@ def create_entitlement(
     response_model=list[EntitlementResponse]
 )
 def get_entitlements(
-    application_id: int,
+    application_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -685,8 +703,8 @@ def get_entitlements(
     response_model=EntitlementResponse
 )
 def get_entitlement(
-    application_id: int,
-    entitlement_id: int,
+    application_id: ResourceId,
+    entitlement_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -703,8 +721,8 @@ def get_entitlement(
     response_model=EntitlementResponse
 )
 def update_entitlement(
-    application_id: int,
-    entitlement_id: int,
+    application_id: ResourceId,
+    entitlement_id: ResourceId,
     request: EntitlementUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -721,12 +739,6 @@ def update_entitlement(
         exclude_unset=True
     )
 
-    if "name" in update_data and update_data["name"] is None:
-        raise HTTPException(
-            status_code=422,
-            detail="Entitlement name cannot be null"
-        )
-
     for field, value in update_data.items():
         setattr(entitlement, field, value)
 
@@ -741,8 +753,8 @@ def update_entitlement(
     status_code=204
 )
 def delete_entitlement(
-    application_id: int,
-    entitlement_id: int,
+    application_id: ResourceId,
+    entitlement_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -760,8 +772,8 @@ def delete_entitlement(
     return Response(status_code=204)
 
 def require_application_license(
-    application_id: int,
-    license_id: int,
+    application_id: ResourceId,
+    license_id: ResourceId,
     db: Session
 ):
     license_record = db.scalar(
@@ -785,8 +797,8 @@ def require_application_license(
     status_code=201
 )
 def assign_license_entitlement(
-    application_id: int,
-    license_id: int,
+    application_id: ResourceId,
+    license_id: ResourceId,
     request: LicenseEntitlementCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -837,8 +849,8 @@ def assign_license_entitlement(
     response_model=list[EntitlementResponse]
 )
 def get_license_entitlements(
-    application_id: int,
-    license_id: int,
+    application_id: ResourceId,
+    license_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -876,9 +888,9 @@ def get_license_entitlements(
     status_code=204
 )
 def remove_license_entitlement(
-    application_id: int,
-    license_id: int,
-    entitlement_id: int,
+    application_id: ResourceId,
+    license_id: ResourceId,
+    entitlement_id: ResourceId,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -915,6 +927,7 @@ def remove_license_entitlement(
     response_model=EntitlementVerifyResponse
 )
 def verify_entitlement(
+    http: Request,
     request: EntitlementVerifyRequest,
     response: Response,
     db: Session = Depends(get_db)
@@ -954,6 +967,7 @@ def verify_entitlement(
         )
     )
 
+    http.state.decision = "denied" if entitlement_id is None else "allowed"
     if entitlement_id is None:
         return EntitlementVerifyResponse(
             authorized=False,
