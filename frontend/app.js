@@ -20,6 +20,7 @@ function show(title) {
   $('#title').textContent = title;
   form.reset();
   fields.description.disabled = $('#descriptionBox').hidden = true;
+  $('#forgot').hidden = true;
   form.hidden = toggle.hidden = true;
   notice.textContent = '';
   details.replaceChildren();
@@ -116,10 +117,19 @@ function openForm(mode) {
   show(mode === 'application' ? 'New application' : demo ? 'New demo application' : register ? 'Create account' : 'Sign in');
   form.hidden = false;
   form.dataset.mode = mode;
+  $('#forgot').hidden = mode !== 'login';
   $('#nameLabel').textContent = demo ? 'Application name' : 'Username';
   fields.username.maxLength = demo ? 100 : 50;
   fields.username.autocomplete = demo ? 'off' : 'username';
   fields.username.minLength = register ? 3 : 1;
+  fields.invite_code.disabled = $('#inviteBox').hidden = true;
+  if (register) {
+    const id = generation;
+    // The server still enforces access if the status request fails.
+    request('/status').then(status => {
+      if (generation === id && status.invite_required) showInvite();
+    }).catch(() => {});
+  }
   fields.email.disabled = $('#emailBox').hidden = !register;
   fields.password.disabled = $('#passwordBox').hidden = demo;
   fields.password.minLength = register ? 8 : 1;
@@ -141,7 +151,14 @@ function openForm(mode) {
   fields.username.focus();
 }
 
+function showInvite() {
+  fields.invite_code.disabled = $('#inviteBox').hidden = false;
+  $('#intro').textContent = 'Enter the code from your Entivra beta invitation.';
+}
+
 function validate(mode, data) {
+  if (mode === 'register' && !fields.invite_code.disabled && !data.invite_code?.trim())
+    invalid(fields.invite_code, 'Enter your beta invite code.');
   const register = mode === 'register';
   if (!data.username.trim()) invalid(fields.username, ['application','demo'].includes(mode) ? 'Enter a name.' : 'Enter your username.');
   else if (register && (data.username.trim() !== data.username || [...data.username].length < 3))
@@ -168,6 +185,13 @@ async function request(path, data, bearer, method = data ? 'POST' : 'GET') {
   } catch {
     throw Error('Could not reach Entivra. Check your connection and try again.');
   }
+  if (path.startsWith('/me/email/')) {
+    if (response.status === 400) throw Error('Invalid or expired code. Use the latest email.');
+    if (response.status === 409) throw Error('Already verified. Reopen Account to refresh.');
+    if (response.status === 503) throw Error('Email delivery is unavailable. Try again later.');
+  }
+  if (path === '/me/password' && [400,403].includes(response.status))
+    throw Error(response.status === 403 ? 'Current password is incorrect.' : 'Choose a different password.');
   if (response.status === 429) {
     const wait = Number(response.headers.get('Retry-After')) || 60;
     retryUntil[path.slice(1)] = Date.now() + wait * 1000;
@@ -186,9 +210,15 @@ async function request(path, data, bearer, method = data ? 'POST' : 'GET') {
     error.fields = body.detail.map(item => item.loc?.[1]);
     throw error;
   }
+  if (path === '/register' && response.status === 403)
+    throw Object.assign(Error('Check the code in your beta invitation.'), {inviteRequired:true});
   if (response.status === 404) throw Error('Application unavailable. Refresh the dashboard.');
   if (response.status === 409 && method === 'DELETE') throw Error('This application still has linked records. Refresh the dashboard.');
-  if (response.status === 204) return null;
+  if (path === '/password/request' && response.status === 503)
+    throw Error('Email recovery is unavailable. Please try again later.');
+  if (path === '/password/reset' && response.status === 400)
+    throw Error('Invalid or expired code. Use the latest code or request another.');
+  if (response.status === 204 || response.status === 202) return null;
   if (response.status === 409) throw Error('Username or email already in use. Try signing in.');
   if (response.status === 401) {
     const error = Error('Invalid username or password.');
@@ -333,6 +363,7 @@ form.onsubmit = async event => {
       await loadDashboard();
       return;
     }
+    if (mode === 'register' && data.invite_code) data.invite_code = data.invite_code.trim();
     const result = await request('/'+mode,data);
     if (id !== generation || !dialog.open) return;
     if (mode === 'register') {
@@ -349,6 +380,10 @@ form.onsubmit = async event => {
   } catch(error) {
     if (id !== generation) return;
     if (error.expired) { expired(); return; }
+    if (error.inviteRequired) {
+      showInvite();
+      invalid(fields.invite_code, 'Enter a valid beta invite code.');
+    }
     if (mode === 'application' && error.fields) error.message = 'Check the application name and description.';
     for (const key of error.fields || []) {
       if (['email','username','password'].includes(key)) invalid(fields[key],'Enter a valid '+key+'.');
@@ -456,3 +491,182 @@ window.addEventListener('hashchange', () => {
   renderDashboard();
 });
 render();
+
+// Account settings share the dashboard dialog and its session lifecycle.
+$('#account').onclick = async () => {
+  if (!token) return;
+  show('Account settings');
+  const id = generation;
+  $('#intro').textContent = 'Loading profile…';
+  let profile;
+  try {
+    profile = await request('/me', null, token);
+  } catch (error) {
+    if (id !== generation || !dialog.open) return;
+    if (error.expired) return expired();
+    $('#intro').textContent = error.message;
+    return;
+  }
+  if (id !== generation || !dialog.open) return;
+  $('#intro').textContent = '';
+  const summary = node('dl');
+  summary.id = 'profile';
+  for (const [label, value] of [
+    ['Username', profile.username], ['Email', profile.email],
+    ['Joined', profile.created_at ? new Date(profile.created_at).toLocaleDateString() : 'Unavailable']
+  ]) summary.append(node('dt', label), node('dd', value));
+  const change = node('form');
+  change.id = 'changeForm';
+  change.innerHTML = `
+    <h3>Change password</h3>
+    <input type="text" hidden autocomplete="username" id="profileUser">
+    <label for="currentPass">Current password</label>
+    <input type="password" id="currentPass" autocomplete="current-password" required maxlength="128">
+    <label for="nextPass">New password</label>
+    <input type="password" id="nextPass" autocomplete="new-password" required minlength="8" maxlength="128">
+    <label for="confirmPass">Confirm new password</label>
+    <input type="password" id="confirmPass" autocomplete="new-password" required maxlength="128">
+    <small>Use at least 8 characters. Changing your password signs you out on all devices.</small>
+    <p class="error" role="alert"></p>
+    <button class="primary" type="submit">Change password</button>`;
+  const status = node('dd', profile.email_verified ? 'Verified' : 'Unverified');
+  status.id = 'emailStatus';
+  summary.append(node('dt','Email status'), status);
+  details.append(summary);
+  if (!profile.email_verified) details.append(emailControls());
+  details.append(change);
+  $('#profileUser').value = profile.username;
+  const current = $('#currentPass'), next = $('#nextPass'), confirm = $('#confirmPass');
+  const warning = change.querySelector('.error'), save = change.querySelector('button');
+  change.oninput = () => { warning.textContent = ''; };
+  change.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    if (!next.value.trim() || [...next.value].length < 8)
+      return warning.textContent = 'Enter at least 8 characters, including a non-space character.';
+    if (next.value !== confirm.value)
+      return warning.textContent = 'New passwords do not match.';
+    if (next.value === current.value)
+      return warning.textContent = 'Choose a different password.';
+    const session = token;
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    try {
+      await request('/me/password', {current_password:current.value, new_password:next.value}, session);
+      if (session !== token) return;
+      signout();
+      openForm('login');
+      fields.username.value = profile.username;
+      notice.textContent = 'Password changed. Sign in again on each device.';
+      fields.password.focus();
+    } catch (error) {
+      if (session !== token) return;
+      if (error.expired) return expired();
+      warning.textContent = error.fields ? 'Check your password length and try again.' : error.message;
+      save.disabled = false;
+      save.textContent = 'Change password';
+    }
+  };
+};
+
+function emailControls() {
+  const box = node('form');
+  box.id = 'verifyEmail';
+  box.innerHTML = `
+    <button type="button" class="outline">Send verification code</button>
+    <label for="emailCode">Email verification code</label>
+    <input id="emailCode" required autocomplete="one-time-code" maxlength="12"
+           pattern="[A-Fa-f0-9]{12}" placeholder="12 characters" spellcheck="false">
+    <button type="submit" class="outline">Verify email</button>
+    <p role="status"></p>`;
+  const [send, verify] = box.querySelectorAll('button');
+  const note = box.querySelector('p'), input = box.querySelector('input');
+  const id = generation;
+  async function run(action) {
+    if (send.disabled) return;
+    send.disabled = verify.disabled = true;
+    note.textContent = action === 'request' ? 'Sending…' : 'Checking…';
+    try {
+      await request('/me/email/'+action, action === 'request' ? {} : {code:input.value}, token);
+      if (id !== generation || !dialog.open) return;
+      if (action === 'confirm') {
+        $('#emailStatus').textContent = 'Verified';
+        box.replaceChildren(node('p','Email verified.'));
+        return;
+      }
+      input.value = '';
+      send.textContent = 'Resend code';
+      note.textContent = 'Check your inbox. The code expires in 15 minutes.';
+      input.focus();
+    } catch (error) {
+      if (id !== generation || !dialog.open) return;
+      if (error.expired) return expired();
+      note.textContent = error.message;
+    } finally {
+      send.disabled = verify.disabled = false;
+    }
+  }
+  send.onclick = () => run('request');
+  box.onsubmit = event => { event.preventDefault(); run('confirm'); };
+  return box;
+}
+
+$('#forgot').onclick = () => openRecovery(false);
+function openRecovery(confirming, address = '') {
+  show(confirming ? 'Reset password' : 'Forgot password?');
+  const id = generation;
+  $('#intro').textContent = confirming
+    ? 'If this email is verified, a code will arrive shortly. Use the latest code within 15 minutes.'
+    : 'Enter the verified email address on your account. Use the same capitalization as when you registered.';
+  const recovery = node('form');
+  recovery.id = 'recovery';
+  recovery.innerHTML = `
+    <label for="resetEmail">Email</label>
+    <input type="email" id="resetEmail" autocomplete="email" required maxlength="255">
+    ${confirming ? `
+      <label for="resetCode">20-character email code</label>
+      <input id="resetCode" autocomplete="one-time-code" required pattern="[a-fA-F0-9]{20}" maxlength="20" spellcheck="false">
+      <label for="resetNew">New password (at least 8 characters)</label>
+      <input type="password" id="resetNew" autocomplete="new-password" required minlength="8" maxlength="128">
+      <label for="resetConfirm">Confirm password</label>
+      <input type="password" id="resetConfirm" autocomplete="new-password" required maxlength="128">
+      <small>Resetting signs you out on every device.</small>` : ''}
+    <p class="error" role="alert"></p>
+    <button class="primary" type="submit">${confirming ? 'Reset password' : 'Send reset code'}</button>
+    <button type="button">${confirming ? 'Request another code' : 'I already have a code'}</button>`;
+  details.append(recovery);
+  const email = $('#resetEmail'), save = recovery.querySelector('.primary');
+  const warning = recovery.querySelector('.error');
+  email.value = address;
+  toggle.hidden = false;
+  toggle.textContent = 'Back to sign in';
+  toggle.onclick = () => openForm('login');
+  recovery.querySelector('[type=button]').onclick = () => openRecovery(!confirming, email.value);
+  (confirming && address ? $('#resetCode') : email).focus();
+  recovery.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const data = {email:email.value.trim()};
+    if (confirming) {
+      data.code = $('#resetCode').value;
+      data.new_password = $('#resetNew').value;
+      if (!data.new_password.trim() || [...data.new_password].length < 8)
+        return warning.textContent = 'Use at least 8 characters including a non-space character.';
+      if (data.new_password !== $('#resetConfirm').value)
+        return warning.textContent = 'Passwords do not match.';
+    }
+    save.disabled = true;
+    warning.textContent = '';
+    try {
+      await request(confirming ? '/password/reset' : '/password/request', data);
+      if (id !== generation || !dialog.open) return;
+      if (!confirming) return openRecovery(true, data.email);
+      openForm('login');
+      notice.textContent = 'Password reset. Sign in with your new password.';
+    } catch (error) {
+      if (id !== generation || !dialog.open) return;
+      warning.textContent = error.fields ? 'Check your email and the values entered.' : error.message;
+      save.disabled = false;
+    }
+  };
+}

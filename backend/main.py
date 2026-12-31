@@ -1,14 +1,17 @@
+import os
+import secrets
 from pathlib import Path as FilePath
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from typing import Annotated
-from fastapi import Request, Path, FastAPI, Depends, HTTPException, Response
+from fastapi import BackgroundTasks, Request, Path, FastAPI, Depends, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from backend import recovery, verification
 from backend.audit import AuditMiddleware
 import jwt
 
@@ -22,6 +25,7 @@ from backend.models import (User,
     LicenseEntitlement
 )
 from backend.schemas import (
+    PasswordChange,
     LoginRequest,
     LoginResponse,
     DashboardResponse,
@@ -127,7 +131,7 @@ def get_current_user(
 
     user = db.get(User, user_id)
 
-    if user is None:
+    if user is None or user.session_version != payload["session_version"]:
         raise credentials_exception
 
     http.state.actor_id = user.id
@@ -140,9 +144,18 @@ def home(request: Request, response: Response):
     response.headers["Vary"] = "Accept"
     return {"message": "Welcome to Entivra"}
 
+# An unset code allows public registration. Reject broken configuration at startup.
+INVITE_CODE = os.getenv("ENTIVRA_INVITE_CODE")
+if INVITE_CODE is not None and (
+    not 16 <= len(INVITE_CODE) <= 128 or not INVITE_CODE.isascii()
+    or not INVITE_CODE.isprintable() or " " in INVITE_CODE
+):
+    raise RuntimeError("ENTIVRA_INVITE_CODE must be 16–128 visible ASCII characters without spaces")
+
+
 @app.get("/status")
 def status():
-    return{"status": "Online", "application": "Entivra"}
+    return {"status": "Online", "application": "Entivra", "invite_required": INVITE_CODE is not None}
 
 def valid_license_conditions(
     application_id: ResourceId,
@@ -243,7 +256,7 @@ def login(
             headers={"Cache-Control": "no-store"},
         )
     http.state.actor_id = user.id
-    access_token = create_access_token(user.id)
+    access_token = create_access_token(user.id, user.session_version)
     response.headers["Cache-Control"] = "no-store"
 
     return {
@@ -254,6 +267,11 @@ def login(
 
 @app.post("/register", status_code=201, response_model=RegisterResponse)
 def register(request: RegisterRequest, db: Session = Depends(get_db)):
+
+    if INVITE_CODE is not None and not secrets.compare_digest(
+        (request.invite_code or "").encode(), INVITE_CODE.encode()
+    ):
+        raise HTTPException(status_code=403, detail="A valid beta invite code is required")
 
     existing_user = db.scalar(
         select(User).where(
@@ -294,14 +312,61 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
         "email": new_user.email
     } 
 
-@app.get("/me", response_model=ProfileResponse)
-def get_profile(
-    current_user: User = Depends(get_current_user)
+@app.post("/password/request", status_code=202)
+def request_password_reset(request: recovery.RecoveryRequest, tasks: BackgroundTasks,
+                           db: Session = Depends(get_db)):
+    return recovery.request_code(request.email, db, tasks)
+
+
+@app.post("/password/reset", status_code=204)
+def reset_password(request: recovery.RecoveryConfirm, db: Session = Depends(get_db)):
+    return recovery.reset(request, db)
+
+
+@app.post("/me/email/request", status_code=204)
+def request_verification(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return verification.request_code(current_user, db)
+
+
+@app.post("/me/email/confirm", status_code=204)
+def confirm_verification(request: verification.EmailCode, current_user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    return verification.confirm_code(current_user, db, request.code)
+
+
+@app.post("/me/password", status_code=204)
+def change_password(
+    request: PasswordChange,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
+    if not verify_password(request.current_password, current_user.password_hash):
+        raise HTTPException(status_code=403, detail="Current password is incorrect.")
+    if request.current_password == request.new_password:
+        raise HTTPException(status_code=400, detail="Choose a different password.")
+
+    # Only one concurrent change can succeed for this version of the account.
+    result = db.execute(
+        update(User)
+        .where(User.id == current_user.id, User.session_version == current_user.session_version)
+        .values(password_hash=hash_password(request.new_password),
+                session_version=User.session_version + 1, reset_digest=None, reset_expires=None)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=401, detail="Sign in again.")
+    db.commit()
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/me", response_model=ProfileResponse)
+def get_profile(response: Response, current_user: User = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "no-store"
     return {
         "user_id": current_user.id,
         "username": current_user.username,
         "email": current_user.email,
+        "email_verified": current_user.email_verified_at is not None,
         "created_at": current_user.created_at
     }
 

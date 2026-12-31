@@ -181,3 +181,18 @@ textarea{font:inherit;color:inherit;width:100%;background:#060907;border:1px sol
  .recordActions button{font-size:13px;padding:9px}
  #details .record>div:first-child{flex-basis:125px}
 }
+
+#account{color:var(--green);min-height:40px}
+#account:hover{text-decoration:underline}
+#profile{display:grid;grid-template-columns:auto 1fr;gap:7px 16px;margin:18px 0;padding:15px;background:#ffffff06;border:1px solid #293b32;border-radius:10px;font-size:14px}
+#profile dt,#changeForm small{color:#b6c6bf}
+#profile dd{margin:0;text-align:right;min-width:0;overflow-wrap:anywhere}
+#changeForm small{display:block;margin-top:10px}
+@media(max-width:680px){#owner{display:none}#live{gap:10px;margin-left:5px}}
+@media(max-width:390px){body.signed header .brand{font-size:0;gap:0}}
+#verifyEmail{padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid #293b32}
+#verifyEmail button{margin:10px 0}
+#verifyEmail p{font-size:14px;color:var(--paper)}
+#emailStatus{color:var(--green)}
+#forgot,#recovery [type=button]{display:block;margin:16px auto 0;color:var(--green);font-size:14px}
+#recovery small{display:block;margin-top:10px;color:#b6c6bf}

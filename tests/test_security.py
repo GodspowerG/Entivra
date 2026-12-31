@@ -71,7 +71,7 @@ class SecurityFlow(unittest.TestCase):
                 yield db
 
         self.enterContext(patch.dict(main.app.dependency_overrides, {main.get_db: test_db}))
-        self.client = self.enterContext(TestClient(main.app, client=("192.0.2.80", 1234)))
+        self.client = self.enterContext(TestClient(main.app, client=("test-" + self.id(), 1234)))
 
     def account(self, name):
         data = {"username": name, "password": "private-password-1"}
@@ -82,6 +82,127 @@ class SecurityFlow(unittest.TestCase):
         token = login.json()["access_token"]
         self.client.headers["Authorization"] = "Bearer " + token
         return token
+
+    def recovery_setup(self):
+        self.enterContext(patch.dict(os.environ, {"RESEND_API_KEY":"test", "ENTIVRA_EMAIL_FROM":"test@example.com"}))
+        self.account("resetuser")
+        with patch.object(main.verification, "send_code") as mail:
+            self.client.post("/me/email/request")
+            address, code = mail.call_args.args
+            self.assertEqual(self.client.post("/me/email/confirm", json={"code":code}).status_code, 204)
+        return address, self.enterContext(patch.object(main.recovery, "deliver"))
+
+    def test_recovery_privacy_and_replay(self):
+        email, deliver = self.recovery_setup()
+        c = self.client
+        original = c.headers.pop("Authorization")
+        for address in ("missing@example.com", email, email):
+            response = c.post("/password/request", json={"email":address})
+            self.assertEqual((response.status_code, response.content), (202, b""))
+        deliver.assert_called_once()
+        self.assertEqual(deliver.call_args.args[0], email)
+        new = secrets.token_urlsafe(18)
+        body = dict(email=email, code=deliver.call_args.args[1], new_password=new)
+        for edits, expected in [({"email":"other@example.com"},400), ({"new_password":"tiny"},422),
+                                ({},204), ({},400)]:
+            response = c.post("/password/reset", json=body | edits)
+            self.assertEqual(response.status_code, expected)
+            self.assertNotIn(body["code"], response.text)
+            self.assertNotIn(new, response.text)
+        self.assertEqual(c.get("/me", headers={"Authorization":original}).status_code, 401)
+        for password, expected in [("private-password-1",401), (new,200)]:
+            self.assertEqual(c.post("/login",json=dict(username="resetuser",password=password)).status_code, expected)
+
+    def test_recovery_expiry_and_change(self):
+        from datetime import datetime, timedelta, timezone
+        email, deliver = self.recovery_setup()
+        c = self.client
+        with patch.object(main.recovery, "datetime") as clock:
+            clock.now.return_value = datetime.now(timezone.utc) - timedelta(minutes=16)
+            c.post("/password/request", json={"email":email})
+        def confirm():
+            return c.post("/password/reset", json=dict(email=email, code=deliver.call_args.args[1],
+                                                        new_password="replacement-password")).status_code
+        self.assertEqual(confirm(),400)
+        c.post("/password/request",json={"email":email})
+        self.assertEqual(deliver.call_count,2)
+        self.assertEqual(c.post("/me/password",json=dict(current_password="private-password-1",
+                                                          new_password="changed-password")).status_code,204)
+        self.assertEqual(confirm(),400)
+
+    def test_unverified_recovery_and_no_mail(self):
+        self.account("pending")
+        body = dict(email="pending@example.com")
+        with patch.dict(os.environ, {"RESEND_API_KEY":""}):
+            self.assertEqual(self.client.post("/password/request",json=body).status_code,503)
+        with patch.dict(os.environ, {"RESEND_API_KEY":"test", "ENTIVRA_EMAIL_FROM":"test@example.com"}), patch.object(main.recovery,"deliver") as mail:
+            self.assertEqual(self.client.post("/password/request",json=body).status_code,202)
+            mail.assert_not_called()
+
+    def test_email_verification(self):
+        c = self.client
+        self.account("verifyme")
+        self.assertFalse(c.get("/me").json()["email_verified"])
+        with patch.object(main.verification, "send_code") as send:
+            response = c.post("/me/email/request")
+            self.assertEqual(response.status_code, 204)
+            address, code = send.call_args.args
+            self.assertEqual(address, "verifyme@example.com")
+            self.assertNotIn(code, response.text)
+            self.assertEqual(c.post("/me/email/request").status_code, 429)
+            send.assert_called_once()
+        def confirm(value):
+            return c.post("/me/email/confirm", json={"code": value}).status_code
+        self.assertEqual(confirm("invalid"), 422)
+        self.assertEqual(confirm(("A" if code[0] != "A" else "B") + code[1:]), 400)
+        self.assertEqual(confirm(code.lower()), 204)
+        self.assertEqual(confirm(code), 400)
+        self.assertTrue(c.get("/me").json()["email_verified"])
+        self.assertEqual(c.post("/me/email/request").status_code, 409)
+
+    def test_expired_email_code(self):
+        from datetime import datetime, timedelta, timezone
+        self.account("expiredmail")
+        with patch.object(main.verification, "send_code") as send:
+            with patch.object(main.verification, "datetime") as clock:
+                clock.now.return_value = datetime.now(timezone.utc) - timedelta(minutes=16)
+                self.assertEqual(self.client.post("/me/email/request").status_code, 204)
+            code = send.call_args.args[1]
+            self.assertEqual(self.client.post("/me/email/confirm", json={"code":code}).status_code, 400)
+            self.assertFalse(self.client.get("/me").json()["email_verified"])
+            self.assertEqual(self.client.post("/me/email/request").status_code, 204)
+
+    def test_email_delivery_disabled(self):
+        self.account("nomail")
+        with patch.dict(os.environ, {"RESEND_API_KEY": ""}):
+            self.assertEqual(self.client.post("/me/email/request").status_code, 503)
+        self.assertFalse(self.client.get("/me").json()["email_verified"])
+
+    def test_password_change_invalidates_all_sessions(self):
+        c = self.client
+        first = self.account("passwordtest")
+        auth = dict(username="passwordtest", password="private-password-1")
+        second = c.post("/login", json=auth).json()["access_token"]
+        path = "/me/password"
+        change = dict(current_password=auth["password"], new_password=secrets.token_urlsafe(24))
+        for overrides, status in [
+            ({"current_password": "wrong"}, 403),
+            ({"new_password": "x7Z9!"}, 422),
+            ({"new_password": auth["password"]}, 400),
+            ({"new_password": " " * 12}, 422),
+        ]:
+            response = c.post(path, json=change | overrides)
+            self.assertEqual(response.status_code, status)
+            for value in (change | overrides).values():
+                self.assertNotIn(value, response.text)
+        self.assertEqual(c.get("/me").status_code, 200)
+        self.assertEqual(c.post(path, json=change).status_code, 204)
+        for token in (first, second):
+            self.assertEqual(c.get("/dashboard", headers={"Authorization": "Bearer "+token}).status_code, 401)
+        self.assertEqual(c.post("/login", json=auth).status_code, 401)
+        auth["password"] = change["new_password"]
+        fresh = c.post("/login", json=auth).json()["access_token"]
+        self.assertEqual(c.get("/me", headers={"Authorization": "Bearer "+fresh}).status_code, 200)
 
     def test_license_lifecycle_and_ownership(self):
         c = self.client

@@ -1,5 +1,25 @@
 # Entivra beta
 
+## Closed beta registration
+
+The Render Blueprint generates a shared `ENTIVRA_INVITE_CODE` for new
+deployments. On existing services, set it explicitly and restart. For local
+development, leave it unset for open registration or set it in your private
+.env file to test invitations. Generate a random value with
+`python -c "import secrets; print(secrets.token_urlsafe(24))"`.
+Blank values, spaces and codes outside 16–128 visible ASCII characters
+prevent startup.
+
+Check `GET /status` for `"invite_required": true` before sharing access.
+Send the code privately to selected testers. Anyone with the code can reuse
+it to register. Rotate it and restart the service to block future signups
+with the old code. Existing accounts retain access.
+
+When enabled, the registration dialog asks for the code and API clients
+must include `invite_code` in the JSON body of `POST /register`. Missing or
+incorrect codes return HTTP 403. Never put the code in a URL or a public
+repository. Sign-in does not require a code.
+
 ## License and feature access
 
 Choose an application, open Entitlements, and create a feature. Give it a
@@ -60,7 +80,8 @@ python -m alembic current
 python -m alembic heads
 ```
 
-The expected revision is e82070b59662. The frontend adds no migrations.
+The expected revision is 45c1b9e6ab80. Back up existing databases first.
+For a database at e82070b59662 run `python -m alembic upgrade head`.
 For a new empty database run `python -m alembic upgrade head`. If an existing
 database has tables without a revision, review its schema before migrating.
 Start with `python -m uvicorn backend.main:app --port 8001` and open
@@ -88,7 +109,7 @@ instance and a free PostgreSQL database. Render's [free tier](https://render.com
 expires the database after 30 days and does not include backups. Use test
 data only. Export data before expiry or arrange persistent hosting first.
 
-The service is public once deployed. Registration is open. The setup runs
+The service is public once deployed. Check that registration requires an invitation. The setup runs
 migrations before starting one API worker. It uses the default database
 role for both migrations and runtime in the disposable beta. Keep automatic
 deploys off until changes have passed the suite. After deployment check
@@ -99,3 +120,46 @@ Before production, use durable storage and backups, separate database roles,
 verify proxy client addresses and rate limits, configure log retention and
 test recovery. Session sign-out removes the local token. It does not revoke
 individual issued tokens on the server.
+
+## Phase 12.3 — Verify an email address
+
+Run `python -m alembic upgrade head` after backing up the database. Existing
+and new accounts start unverified. Verification is optional and sign-in
+continues to work without an email provider.
+
+Configure RESEND_API_KEY and ENTIVRA_EMAIL_FROM privately on the server.
+Use a sender authorized in Resend. The test sender only delivers to the
+Resend account owner. Restart the service after setting these values.
+Never put the key in frontend files, Git or screenshots.
+
+From Account, choose Send verification code and enter the 12-character
+code from the latest message. It expires after 15 minutes. Wait at least
+60 seconds before requesting another code, including after a delivery
+error. Each new request replaces the previous code. Confirmation is
+bound to the signed-in account and its email. GET /me returns email_verified.
+Only a digest and expiry are saved for a pending code.
+
+Automated tests replace delivery with a local test double. Before enabling
+for testers, check real delivery, expiry and resend with a mailbox you own.
+
+## Phase 12.4 — Forgot password
+
+Before signing out, verify your address under Account. Only previously
+verified addresses can receive reset codes. Accounts created before email
+verification was introduced must also complete that step. Recovery uses the
+same private sender settings as verification.
+
+Choose Sign in, then Forgot password. Enter your registered email and
+paste the latest 20-character code. Enter the new password twice.
+If you closed the dialog, choose I already have a code. After a reset,
+sign in again. All earlier access tokens are invalidated.
+
+POST /password/request accepts email. A 202 response does not confirm
+delivery or account existence. Delivery runs in an in-process background
+task with no automatic retries. Wait at least one minute before requesting
+a replacement. If the provider is unconfigured the endpoint returns 503
+for all addresses. POST /password/reset accepts email, code and new_password.
+Codes expire after 15 minutes and are invalidated by replacement, successful
+reset or a signed-in password change. Only a digest is stored. A successful
+reset returns 204. Both routes use the existing single-worker request limits.
+Before releasing, test delivery to a verified mailbox you control.

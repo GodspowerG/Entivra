@@ -24,9 +24,31 @@ class AuthTests(unittest.TestCase):
         self.addCleanup(overrides.stop)
         self.client = self.enterContext(TestClient(main.app))
 
+    def test_beta_registration(self):
+        code = secrets.token_urlsafe(24)
+        body = dict(username="tester", email="tester@example.com", password="example-password")
+        with patch.object(main, "INVITE_CODE", code), TestClient(
+            main.app, client=("192.0.2.77", 1234)
+        ) as client:
+            status = client.get("/status")
+            self.assertTrue(status.json()["invite_required"])
+            self.assertNotIn(code, status.text)
+            for supplied in ({}, {"invite_code": "wrong"}, {"invite_code": "é"}):
+                result = client.post("/register", json=body | supplied)
+                self.assertEqual(result.status_code, 403)
+                self.assertNotIn(code, result.text)
+            self.db.scalar.assert_not_called()
+            self.db.add.assert_not_called()
+            self.db.scalar.return_value = None
+            self.db.refresh.side_effect = lambda user: setattr(user, "id", 10)
+            result = client.post("/register", json=body | {"invite_code": code})
+            self.assertEqual(result.status_code, 201)
+            self.assertNotIn(code, result.text)
+            self.db.commit.assert_called_once()
+
     def test_login_and_profile(self):
         password = " test password "
-        user = SimpleNamespace(id=1, created_at=None, username="demo", email="demo@example.com",
+        user = SimpleNamespace(id=1, session_version=0, email_verified_at=None, created_at=None, username="demo", email="demo@example.com",
                                password_hash=main.hash_password(password))
         self.db.scalar.return_value = self.db.get.return_value = user
         response = self.client.post("/login", json={"username": "demo", "password": password})
@@ -81,7 +103,7 @@ class AuthTests(unittest.TestCase):
     def test_account_limit_across_clients_and_recovery(self):
         clock = Mock(return_value=0)
         body = {"username": "sample", "password": "example"}
-        self.db.scalar.return_value = SimpleNamespace(id=1, password_hash="test")
+        self.db.scalar.return_value = SimpleNamespace(id=1, session_version=0, password_hash="test")
         with (patch.object(main, "login_guard", main.LoginGuard(clock=clock)),
               patch.object(main, "verify_password", return_value=False) as verify,
               TestClient(main.app, client=("192.0.2.40", 1234)) as first,
@@ -127,7 +149,7 @@ class AuthTests(unittest.TestCase):
         for route, method, status, fields in [
             ("/login", "post", "200", {"access_token", "token_type"}),
             ("/register", "post", "201", {"user_id", "username", "email", "message"}),
-            ("/me", "get", "200", {"user_id", "username", "email", "created_at"}),
+            ("/me", "get", "200", {"user_id", "username", "email", "created_at", "email_verified"}),
         ]:
             response = schema["paths"][route][method]["responses"][status]
             ref = response["content"]["application/json"]["schema"]["$ref"]
@@ -135,7 +157,7 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(set(model["properties"]), fields)
 
     def test_protected_api_contract(self):
-        public = {"/", "/status", "/login", "/register", "/licenses/verify", "/entitlements/verify"}
+        public = {"/password/request", "/password/reset", "/", "/status", "/login", "/register", "/licenses/verify", "/entitlements/verify"}
         for path, methods in main.app.openapi()["paths"].items():
             for method, operation in methods.items():
                 with self.subTest(path=path, method=method):

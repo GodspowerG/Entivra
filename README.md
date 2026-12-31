@@ -13,6 +13,7 @@ It allows developers to manage their applications, issue software licenses, assi
 ## Current Features
 
 - User registration and authentication
+- Account profile and password changes with automatic sign-out on all devices
 - Argon2id password hashing
 - JWT-based authentication
 - Protected administrative endpoints

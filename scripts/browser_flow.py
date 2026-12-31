@@ -9,7 +9,7 @@ import uvicorn
 from playwright.sync_api import sync_playwright
 
 
-def check(page, url):
+def check(page, url, mail, resets):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(7000)
@@ -20,9 +20,17 @@ def check(page, url):
     click(".hero [data-start]")
     fill("#username", username)
     fill("#email", "studio@example.com")
+    wait("#invite_code")
     fill("#password", password)
     click("form [type=submit]")
+    wait('#invite_code-error:has-text("Enter your beta invite code")')
+    fill("#invite_code", "invalid-code")
+    click("form [type=submit]")
+    wait('#invite_code-error:has-text("Enter a valid beta invite code")')
+    fill("#invite_code", os.environ["ENTIVRA_INVITE_CODE"])
+    click("form [type=submit]")
     wait('#notice:has-text("Account created")')
+    assert page.is_hidden("#invite_code") and not page.input_value("#invite_code")
     fill("#password", password)
     click("form [type=submit]")
     wait(".empty")
@@ -90,6 +98,50 @@ def check(page, url):
     click("#records button:has-text('Delete')")
     click("#details .danger")
     wait("#resourceStatus:has-text('No entitlements')")
+    click("#account")
+    wait('#profile:has-text("studio@example.com")')
+    assert page.evaluate("document.documentElement.scrollWidth") == 320
+    click("#verifyEmail [type=button]")
+    wait('#verifyEmail p:has-text("Check your inbox")')
+    address, code = mail.call_args.args
+    assert address == "studio@example.com"
+    fill("#emailCode", code)
+    click("#verifyEmail [type=submit]")
+    wait('#emailStatus:has-text("Verified")')
+    click("#close")
+    click("#account")
+    wait('#emailStatus:has-text("Verified")')
+    assert not page.locator("#verifyEmail").count()
+    new = secrets.token_urlsafe(24)
+    fill("#currentPass", password)
+    fill("#nextPass", new)
+    fill("#confirmPass", new+"x")
+    click("#changeForm button")
+    wait('#changeForm .error:has-text("do not match")')
+    fill("#confirmPass", new)
+    click("#changeForm button")
+    wait('#notice:has-text("Password changed")')
+    assert not page.locator("#currentPass").count()
+    fill("#password", new)
+    click("form [type=submit]")
+    wait("#rows button:has-text('BassCipher')")
+    click("#logout")
+    click("#signin")
+    click("#forgot")
+    fill("#resetEmail", address)
+    click("#recovery .primary")
+    wait("#resetCode")
+    assert resets.call_args.args[0] == address
+    fill("#resetCode", resets.call_args.args[1])
+    replacement = secrets.token_urlsafe(24)
+    fill("#resetNew", replacement)
+    fill("#resetConfirm", replacement)
+    click("#recovery .primary")
+    wait('#notice:has-text("Password reset")')
+    fill("#username", username)
+    fill("#password", replacement)
+    click("form [type=submit]")
+    wait("#rows button:has-text('BassCipher')")
     click("#logout")
     assert not errors, errors
     print("Browser workflow passed")
@@ -110,7 +162,11 @@ def main():
                 sleep(.05)
             assert server.started
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
-            check(browser.new_page(),f"http://127.0.0.1:{sock.getsockname()[1]}")
+            from unittest.mock import patch
+            with (patch("backend.verification.send_code") as mail,
+                  patch("backend.recovery.deliver") as resets,
+                  patch.dict(os.environ, {"RESEND_API_KEY":"test", "ENTIVRA_EMAIL_FROM":"test@example.com"})):
+                check(browser.new_page(), f"http://127.0.0.1:{sock.getsockname()[1]}", mail, resets)
             browser.close()
         finally:
             server.should_exit = True

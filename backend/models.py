@@ -19,6 +19,14 @@ class User(Base):
         String(255), unique=True, nullable=False
     )
 
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reset_digest: Mapped[str | None] = mapped_column(String(64))
+    reset_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verification_digest: Mapped[str | None] = mapped_column(String(64))
+    verification_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    session_version: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
+
     password_hash: Mapped[str] = mapped_column(
         Text, nullable=False
     )

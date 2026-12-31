@@ -35,6 +35,7 @@ class RegisterRequest(InputModel):
 
     username: str = Field(min_length=3, max_length=50)
     email: EmailStr = Field(max_length=255)
+    invite_code: str | None = Field(default=None, max_length=128, repr=False)
     password: str = Field(min_length=8, max_length=128)
 
     @field_validator("username")
@@ -47,6 +48,18 @@ class RegisterRequest(InputModel):
     @field_validator("password")
     @classmethod
     def check_password(cls, value):
+        if not value.strip():
+            raise ValueError("Blank password")
+        return value
+
+
+class PasswordChange(InputModel):
+    current_password: str = Field(min_length=1, max_length=128, repr=False)
+    new_password: str = Field(min_length=8, max_length=128, repr=False)
+
+    @field_validator("new_password")
+    @classmethod
+    def nonblank(cls, value):
         if not value.strip():
             raise ValueError("Blank password")
         return value
@@ -211,6 +224,7 @@ class RegisterResponse(BaseModel):
 
 
 class ProfileResponse(BaseModel):
+    email_verified: bool
     user_id: int
     username: str
     email: str

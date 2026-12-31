@@ -2,7 +2,8 @@
 
 Each client IP has a separate rolling 60-second window for each POST route.
 The initial limits in backend/rate_limit.py are 10 requests for /login,
-5 for /register, and 60 each for /licenses/verify and /entitlements/verify.
+5 each for /register and /me/password, and 60 each for /licenses/verify and /entitlements/verify.
+Email verification permits 3 requests at /me/email/request and 5 attempts at /me/email/confirm per minute per IP.
 All attempts count, including invalid requests. Rejected attempts do not
 extend the wait. On HTTP 429, wait the number of seconds in Retry-After
 before trying again. Keep the form available and pause automatic retries.
@@ -38,3 +39,4 @@ These in-memory limits can temporarily delay a legitimate user on a shared
 account or IP. Monitor rejection rates and tune before deployment. The
 username guard caps tracked entries at 10,000 and asks new clients to retry
 after one second if full. Use a shared store before adding workers.
+Password recovery permits 3 requests at /password/request and 5 attempts at /password/reset per minute per IP.

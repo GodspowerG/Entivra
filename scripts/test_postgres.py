@@ -31,6 +31,8 @@ def main():
                    JWT_SECRET_KEY=secrets.token_urlsafe(48), JWT_ALGORITHM="HS256",
                    JWT_ACCESS_TOKEN_EXPIRE_MINUTES="15",
                    ENTIVRA_TEST_POSTGRES_URL=f"postgresql+psycopg://postgres:{secret}@127.0.0.1:{port}/postgres")
+        env.pop("ENTIVRA_INVITE_CODE", None)
+        env["PYTHON_DOTENV_DISABLED"] = "1"
         ctl = [bin_dir / "pg_ctl", "-D", data, "-w"]
         subprocess.run(ctl + ["-o", f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''", "start"], check=True)
         try:
@@ -44,6 +46,7 @@ def main():
             run("unittest", "discover", "-s", "tests", "-v")
             run("scripts.migrated_api")
             if "--browser" in sys.argv:
+                env["ENTIVRA_INVITE_CODE"] = secrets.token_urlsafe(24)
                 run("scripts.browser_flow")
         finally:
             subprocess.run(ctl + ["-m", "fast", "stop"], check=True)

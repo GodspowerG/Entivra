@@ -38,10 +38,11 @@ def _token_config():
 JWT_SECRET_KEY, JWT_ALGORITHM, TOKEN_SECONDS = _token_config()
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, session_version: int = 0) -> str:
     now = int(time())
     payload = {
         "sub": str(user_id),
+        "session_version": session_version,
         "iss": JWT_ISSUER,
         "aud": JWT_AUDIENCE,
         "iat": now,
@@ -62,7 +63,7 @@ def decode_access_token(token: str) -> dict:
             audience=JWT_AUDIENCE,
             options={
                 "strict_aud": True,
-                "require": ["sub", "iss", "aud", "iat", "exp", "jti", "token_use"],
+                "require": ["session_version", "sub", "iss", "aud", "iat", "exp", "jti", "token_use"],
             },
         )
     except (TypeError, ValueError, OverflowError) as exc:
@@ -72,6 +73,8 @@ def decode_access_token(token: str) -> dict:
     subject = payload["sub"]
     if (
         payload["token_use"] != "access"
+        or type(payload["session_version"]) is not int
+        or payload["session_version"] < 0
         or not payload["jti"]
         or type(issued) is not int
         or type(expires) is not int

@@ -20,7 +20,7 @@
 <header><div class="wrap">
 <a href="/" class="brand"><svg><use href="#mark"/></svg>ENTIVRA</a>
 <nav><a href="#features">Features</a><a href="/docs">Docs</a><button id="signin">Sign in</button><button data-start class="outline">Get started</button></nav>
-<div id="live" hidden><span id="owner"></span><a href="/docs" target="_blank" rel="noopener">Docs</a><button id="logout" class="outline">Sign out</button></div>
+<div id="live" hidden><span id="owner"></span><button id="account">Account</button><a href="/docs" target="_blank" rel="noopener">Docs</a><button id="logout" class="outline">Sign out</button></div>
 </div></header>
 <main>
 <section class="hero wrap">
@@ -105,6 +105,11 @@
 <input name="email" id="email" type="email" required maxlength="255" autocomplete="email" aria-describedby="email-error">
 <p class="error" id="email-error"></p>
 </div>
+<div id="inviteBox" hidden>
+<label for="invite_code">Beta invite code</label>
+<input id="invite_code" name="invite_code" disabled maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="invite_code-error">
+<p class="error" id="invite_code-error"></p>
+</div>
 <div id="passwordBox">
 <label for="password">Password</label>
 <div class="secret">
@@ -118,6 +123,7 @@
 </form>
 <p id="notice" role="status"></p>
 <div id="details"></div>
+<button id="forgot" hidden>Forgot password?</button>
 <button id="switch"></button>
 </dialog>
 </body></html>

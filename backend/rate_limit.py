@@ -9,7 +9,12 @@ from starlette.routing import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 LIMITS = {
+    "/password/request": 3,
+    "/password/reset": 5,
     "/login": 10,
+    "/me/email/request": 3,
+    "/me/email/confirm": 5,
+    "/me/password": 5,
     "/register": 5,
     "/licenses/verify": 60,
     "/entitlements/verify": 60,

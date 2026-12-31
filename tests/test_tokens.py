@@ -30,7 +30,7 @@ class TokenTests(unittest.TestCase):
         self.assertNotEqual(self.claims["jti"], other["jti"])
 
     def test_required_fields(self):
-        for field in ("sub", "iss", "aud", "iat", "exp", "jti", "token_use"):
+        for field in ("session_version", "sub", "iss", "aud", "iat", "exp", "jti", "token_use"):
             claims = self.claims.copy()
             del claims[field]
             with self.subTest(field=field), self.assertRaises(jwt.InvalidTokenError):
@@ -39,6 +39,7 @@ class TokenTests(unittest.TestCase):
     def test_invalid_claims(self):
         now = int(time())
         for changes in [
+            {"session_version": True}, {"session_version": -1},
             {"iss": "other"}, {"aud": "other"}, {"token_use": "refresh"},
             {"sub": "0"}, {"sub": "2147483648"}, {"jti": ""},
             {"iat": now - 120, "exp": now - 60}, {"iat": now + 60},

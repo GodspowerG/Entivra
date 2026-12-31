@@ -19,4 +19,19 @@ The API requires the entivra issuer, entivra-api audience, access purpose,
 user ID, issue time, expiry and token ID. Keep server clocks synchronized.
 Token IDs distinguish sessions. There is no per-session revocation store yet.
 Signing out clears the client copy. A valid token can still be used until expiry
-unless the key is rotated or the associated user is removed.
+unless the password changes, the key rotates or the account is removed.
+
+## Account settings
+
+Choose Account in the dashboard to review the username, email and join date.
+Changing the password requires the current password and a different new one.
+POST /me/password accepts current_password and new_password in a JSON body
+with a bearer token. Success returns 204 and increments the account session
+version in the same transaction. All earlier tokens fail on their next
+authenticated request. Requests already in progress may still complete.
+For forgotten passwords see the recovery instructions in beta.md.
+
+Before deploying, back up the database and apply all migrations through the current head.
+Existing users start at version zero. Tokens issued by older builds lack
+the version claim, so everyone needs to sign in again. If rolling back to
+the older token validator, rotate the signing key to invalidate old tokens.
