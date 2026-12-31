@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select, func, update, delete
 from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from backend import recovery, verification
+from backend import factors, recovery, verification
 from backend.audit import AuditMiddleware
 import jwt
 
@@ -160,7 +160,9 @@ if INVITE_CODE is not None and (
 
 @app.get("/status")
 def status():
-    return {"status": "Online", "application": "Entivra", "invite_required": INVITE_CODE is not None}
+    return {"status": "Online", "application": "Entivra", "invite_required": INVITE_CODE is not None,
+            "email_configured": verification.configured(),
+            "authenticator_configured": factors.configured()}
 
 def valid_license_conditions(
     application_id: ResourceId,
@@ -285,6 +287,13 @@ def login(
         password_hash = user.password_hash if user is not None else _DUMMY_HASH
         password_ok = verify_password(request.password, password_hash)
         authenticated = user is not None and password_ok
+        if authenticated and user.factor_secret:
+            authenticated = False
+            if not request.code:
+                raise HTTPException(403, "Authenticator or backup code required.",
+                                    headers={"Cache-Control": "no-store"})
+            user = factors.lock_user(db, user)
+            authenticated = factors.consume(user, request.code)
     finally:
         login_guard.finish(request.username, authenticated)
 
@@ -407,6 +416,32 @@ def change_password(
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
+@app.post("/me/2fa/setup")
+def factor_setup(request: factors.PasswordProof, http: Request, response: Response,
+                 user: User = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "no-store"
+    return factors.begin(user, http.state.session_id, request)
+
+
+@app.post("/me/2fa/enable")
+def factor_enable(request: factors.Enrollment, http: Request, response: Response,
+                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    return factors.enable(db, user, http.state.session_id, request)
+
+
+@app.post("/me/2fa/disable", status_code=204)
+def factor_disable(request: factors.FactorProof, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    return factors.disable(db, user, request)
+
+
+@app.post("/me/delete", status_code=204)
+def delete_account(request: factors.DeleteAccount, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    return factors.remove_account(db, user, request)
+
+
 @app.get("/me", response_model=ProfileResponse)
 def get_profile(response: Response, current_user: User = Depends(get_current_user)):
     response.headers["Cache-Control"] = "no-store"
@@ -414,6 +449,7 @@ def get_profile(response: Response, current_user: User = Depends(get_current_use
         "user_id": current_user.id,
         "username": current_user.username,
         "email": current_user.email,
+        "two_factor": current_user.factor_secret is not None,
         "email_verified": current_user.email_verified_at is not None,
         "created_at": current_user.created_at
     }

@@ -1,9 +1,9 @@
 # Entivra beta
 
-## Closed beta registration
+## Registration
 
-The Render Blueprint generates a shared `ENTIVRA_INVITE_CODE` for new
-deployments. On existing services, set it explicitly and restart. For local
+Registration stays open by default. To restrict a future beta, set
+`ENTIVRA_INVITE_CODE` privately on the service and restart. For local
 development, leave it unset for open registration or set it in your private
 .env file to test invitations. Generate a random value with
 `python -c "import secrets; print(secrets.token_urlsafe(24))"`.
@@ -80,7 +80,7 @@ python -m alembic current
 python -m alembic heads
 ```
 
-The expected revision is b239a550f108. Back up existing databases first.
+The expected revision is e2895a7c13d2. Back up existing databases first.
 For a database at e82070b59662 run `python -m alembic upgrade head`.
 For a new empty database run `python -m alembic upgrade head`. If an existing
 database has tables without a revision, review its schema before migrating.
@@ -109,7 +109,7 @@ instance and a free PostgreSQL database. Render's [free tier](https://render.com
 expires the database after 30 days and does not include backups. Use test
 data only. Export data before expiry or arrange persistent hosting first.
 
-The service is public once deployed. Check that registration requires an invitation. The setup runs
+The service is public once deployed. Check that /status reports invite_required as false for open registration. The setup runs
 migrations before starting one API worker. It uses the default database
 role for both migrations and runtime in the disposable beta. Keep automatic
 deploys off until changes have passed the suite. After deployment check
@@ -162,3 +162,56 @@ Codes expire after 15 minutes and are invalidated by replacement, successful
 reset or a signed-in password change. Only a digest is stored. A successful
 reset returns 204. Both routes use the existing single-worker request limits.
 Before releasing, test delivery to a verified mailbox you control.
+
+## Phase 12.6 — Authenticator app
+
+Set a stable, separate ENTIVRA_FACTOR_KEY in the server environment. The
+Blueprint generates one for a new service. For a local installation use
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep the
+value private and back it up separately from the database. Do not replace
+it during routine deploys. Changing it makes enrolled app secrets unreadable.
+The status endpoint reports configuration presence, not successful delivery
+or the validity of a key. Verify that the existing service has its key before
+allowing enrollment.
+
+In Account, choose Set up. Confirm your password and scan the private QR
+code in an authenticator app or enter the manual key. Within ten minutes,
+enter a fresh six-digit code and save all eight backup codes privately.
+Each backup code works once. The codes are displayed only at enrollment.
+Enabling and disabling sign out every existing session. Wait for the next
+code after enrollment before signing in. Use another unused code to turn
+the factor off. If you lose your phone, use your backup codes to sign in
+and disable the old authenticator before pairing a new one. Reserve at
+least two codes for that process. Password recovery keeps two-factor
+authentication enabled.
+
+POST /me/2fa/setup accepts password and returns setup, secret and a base64
+SVG named qr. Never log these values. POST /me/2fa/enable accepts setup and
+code. It returns backup_codes once. POST /login with a correct password and
+a missing second factor returns 403 for an enrolled account. Repeat with
+username, password and code. POST /me/2fa/disable requires password and code.
+The login service accepts one adjacent 30-second time step on either side
+for clock drift, and rejects steps at or before the last accepted counter.
+
+## Phase 12.7 — Account deletion
+
+Account → Delete account requires the current password, the exact phrase
+DELETE followed by a space and the username, and a fresh factor or backup
+code when enrolled. POST /me/delete accepts password, confirmation and,
+if needed, code. It permanently deletes the account, all its applications,
+licenses, features, assignments and sessions in one transaction. Externally
+retained audit logs and backups have separate retention schedules.
+
+## Upgrade checklist
+
+1. Back up the database and check that the current migration is known.
+2. Confirm the intended registration setting and the persistent factor key.
+   Set the two sender variables privately to enable verification and recovery.
+3. Run the disposable suite. It creates a test account and license on
+   e82070b59662, migrates that sample to head and checks access. The full
+   downgrade test runs only in the isolated temporary cluster.
+4. Deploy the web service, then check /status and sign in again. Confirm
+   that existing applications still appear. Use only a disposable account
+   for deletion testing. Test mail in a real inbox before relying on recovery.
+5. If deployment fails, avoid rolling back to a version without the second
+   factor check once users have enrolled. Stop traffic and fix forward.

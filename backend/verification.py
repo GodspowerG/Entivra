@@ -18,6 +18,10 @@ class EmailCode(InputModel):
     code: str = Field(pattern=r"^[A-Fa-f0-9]{12}$", repr=False)
 
 
+def configured():
+    return bool(os.getenv("RESEND_API_KEY", "").strip() and os.getenv("ENTIVRA_EMAIL_FROM", "").strip())
+
+
 def send_code(address, code):
     send_message(address, "Verify your Entivra email",
                  f"Enter {code} in Entivra under Account. It expires in 15 minutes. "
@@ -49,6 +53,8 @@ def digest(email, code):
 
 
 def request_code(user, db):
+    if not configured():
+        raise HTTPException(503, "Verification email is unavailable.")
     if user.email_verified_at:
         raise HTTPException(409, "Already verified.")
     now = datetime.now(timezone.utc)

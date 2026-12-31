@@ -201,3 +201,10 @@ textarea{font:inherit;color:inherit;width:100%;background:#060907;border:1px sol
 .sessionRow small{display:block;color:#b6c6bf;margin-top:4px}
 .sessionRow span{color:var(--green)}
 .sessionRow button,.sessionRow span{flex:none}
+#factorSettings{border-block:1px solid #293b32;margin:18px 0;padding:18px 0}
+#factorSettings p,#accountAction p:not(.error){color:#c3d4cc;font-size:14px;line-height:1.5}
+#factorSettings button,#deleteAccount,#accountAction .danger{margin-top:18px}
+#accountAction img{display:block;margin:14px auto;width:min(225px,100%);height:auto;background:white}
+#manualSeed,#backupCodes{display:block;user-select:all;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--green);padding:12px;background:#060907;border-radius:7px;font:14px/1.6 monospace}
+#backupCodes{text-align:center;margin-top:16px}
+#accountAction label{white-space:pre-wrap}

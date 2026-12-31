@@ -107,6 +107,18 @@ class MigratedAPI(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=len(bodies)) as pool:
             return sorted(pool.map(send, bodies))
 
+    def test_concurrent_factor(self):
+        import pyotp
+        auth = {"username":"concurrentfactor","password":"random-example-password"}
+        self.assertEqual(self.c.post("/register",json=dict(auth,email="factor@example.com")).status_code,201)
+        token = self.c.post("/login",json=auth).json()["access_token"]
+        self.c.headers["Authorization"] = "Bearer "+token
+        setup = self.c.post("/me/2fa/setup",json={"password":auth["password"]}).json()
+        proof = {"setup":setup["setup"],"code":pyotp.TOTP(setup["secret"]).now()}
+        backup = self.c.post("/me/2fa/enable",json=proof).json()["backup_codes"][0]
+        bodies = [dict(auth,code=backup)] * 2
+        self.assertEqual(self.race("POST","/login",bodies),[200,401])
+
     def test_concurrent_assignment(self):
         _, path, fid = self.resources()
         results = self.race("POST", path+"/entitlements", [{"entitlement_id": fid}]*3)

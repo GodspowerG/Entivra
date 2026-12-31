@@ -48,7 +48,7 @@ class AuthTests(unittest.TestCase):
 
     def test_login_and_profile(self):
         password = " test password "
-        user = SimpleNamespace(id=1, session_version=0, email_verified_at=None, created_at=None, username="demo", email="demo@example.com",
+        user = SimpleNamespace(id=1, session_version=0, factor_secret=None, email_verified_at=None, created_at=None, username="demo", email="demo@example.com",
                                password_hash=main.hash_password(password))
         self.db.scalar.return_value = self.db.get.return_value = user
         response = self.client.post("/login", json={"username": "demo", "password": password})
@@ -103,7 +103,7 @@ class AuthTests(unittest.TestCase):
     def test_account_limit_across_clients_and_recovery(self):
         clock = Mock(return_value=0)
         body = {"username": "sample", "password": "example"}
-        self.db.scalar.return_value = SimpleNamespace(id=1, session_version=0, password_hash="test")
+        self.db.scalar.return_value = SimpleNamespace(id=1, session_version=0, factor_secret=None, password_hash="test")
         with (patch.object(main, "login_guard", main.LoginGuard(clock=clock)),
               patch.object(main, "verify_password", return_value=False) as verify,
               TestClient(main.app, client=("192.0.2.40", 1234)) as first,
@@ -149,7 +149,7 @@ class AuthTests(unittest.TestCase):
         for route, method, status, fields in [
             ("/login", "post", "200", {"access_token", "token_type"}),
             ("/register", "post", "201", {"user_id", "username", "email", "message"}),
-            ("/me", "get", "200", {"user_id", "username", "email", "created_at", "email_verified"}),
+            ("/me", "get", "200", {"user_id", "username", "email", "created_at", "email_verified", "two_factor"}),
         ]:
             response = schema["paths"][route][method]["responses"][status]
             ref = response["content"]["application/json"]["schema"]["$ref"]

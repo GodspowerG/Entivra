@@ -83,6 +83,98 @@ class SecurityFlow(unittest.TestCase):
         self.client.headers["Authorization"] = "Bearer " + token
         return token
 
+    def begin_factor(self, username):
+        import pyotp
+        self.enterContext(patch.dict(os.environ, {"ENTIVRA_FACTOR_KEY":secrets.token_urlsafe(48)}))
+        self.account(username)
+        proof = {"password":"private-password-1"}
+        setup = self.client.post("/me/2fa/setup", json=proof)
+        self.assertEqual(setup.status_code, 200)
+        self.assertEqual(setup.headers["cache-control"], "no-store")
+        data = setup.json()
+        return data["setup"], pyotp.TOTP(data["secret"])
+
+    def enroll(self, username):
+        from time import time
+        setup, app = self.begin_factor(username)
+        response = self.client.post("/me/2fa/enable",json={"setup":setup, "code":app.at(time()-30)})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        codes = response.json()["backup_codes"]
+        self.assertEqual(len(set(codes)), 8)
+        self.assertEqual(self.client.get("/me").status_code, 401)
+        return app, codes
+
+    def test_factor_lifecycle(self):
+        c = self.client
+        app, codes = self.enroll("factoruser")
+        auth = dict(username="factoruser", password="private-password-1")
+        missing = c.post("/login", json=auth)
+        self.assertEqual(missing.status_code, 403)
+        self.assertNotIn("access_token", missing.text)
+        code = app.now()
+        result = c.post("/login", json=dict(auth, code=code))
+        self.assertEqual(result.status_code, 200)
+        c.headers["Authorization"] = "Bearer " + result.json()["access_token"]
+        self.assertTrue(c.get("/me").json()["two_factor"])
+        self.assertEqual(c.post("/login", json=dict(auth, code=code)).status_code, 401)
+        self.assertEqual(c.post("/login", json=dict(auth, code=codes[0])).status_code, 200)
+        self.assertEqual(c.post("/login", json=dict(auth, code=codes[0])).status_code, 401)
+        self.assertEqual(c.post("/me/2fa/disable", json=dict(password="wrong",code=codes[1])).status_code,403)
+        self.assertEqual(c.post("/me/2fa/disable", json=dict(password=auth["password"],code=codes[1])).status_code,204)
+        self.assertEqual(c.get("/me").status_code,401)
+        self.assertEqual(c.post("/login",json=auth).status_code,200)
+
+    def test_enrollment_bound_to_session(self):
+        setup, app = self.begin_factor("binding")
+        c = self.client
+        auth = dict(username="binding",password="private-password-1")
+        second = c.post("/login",json=auth).json()["access_token"]
+        proof = {"setup":setup,"code":app.now()}
+        self.assertEqual(c.post("/me/2fa/enable",headers={"Authorization":"Bearer "+second},json=proof).status_code,400)
+        self.assertEqual(c.post("/me/2fa/enable",json=dict(proof,setup="invalid")).status_code,400)
+        self.assertFalse(c.get("/me").json()["two_factor"])
+        with patch.dict(os.environ, {"ENTIVRA_FACTOR_KEY":""}):
+            self.assertEqual(c.post("/me/2fa/setup",json={"password":auth["password"]}).status_code,503)
+
+    def test_delete_only_owned_data(self):
+        c = self.client
+        other = self.account("separate")
+        other_app = c.post("/applications",json={"name":"Unrelated"}).json()["id"]
+        _, codes = self.enroll("removeme")
+        auth = dict(username="removeme", password="private-password-1", code=codes[0])
+        c.headers["Authorization"] = "Bearer " + c.post("/login", json=auth).json()["access_token"]
+        aid = c.post("/applications",json={"name":"Delete test"}).json()["id"]
+        path = f"/applications/{aid}"
+        fid = c.post(path+"/entitlements",json={"code":"export","name":"Export"}).json()["id"]
+        lic = c.post(path+"/licenses",json={}).json()
+        link = path + "/licenses/" + str(lic["id"]) + "/entitlements"
+        self.assertEqual(c.post(link,json={"entitlement_id":fid}).status_code,201)
+        proof = dict(password=auth["password"], confirmation="DELETE removeme",code=codes[1])
+        for changed, expected in [({"confirmation":"DELETE separate"},400),
+                                  ({"password":"wrong"},403), ({"code":None},403)]:
+            self.assertEqual(c.post("/me/delete",json=proof | changed).status_code,expected)
+        self.assertEqual(c.get(path).status_code,200)
+        self.assertEqual(c.post("/me/delete",json=proof).status_code,204)
+        self.assertEqual(c.get("/me").status_code,401)
+        self.assertEqual(c.post("/login",json=dict(auth,code=codes[2])).status_code,401)
+        check = c.post("/licenses/verify",json={"application_id":aid,"license_key":lic["license_key"]})
+        self.assertFalse(check.json()["valid"])
+        c.headers["Authorization"] = "Bearer "+other
+        self.assertEqual(c.get(f"/applications/{other_app}").status_code,200)
+
+    def test_mail_transport(self):
+        from io import BytesIO
+        with (patch.dict(os.environ, {"RESEND_API_KEY":"dummy", "ENTIVRA_EMAIL_FROM":"test@example.com"}),
+              patch.object(main.verification, "urlopen", return_value=BytesIO(b'{"id":"ok"}')) as sent):
+            main.verification.send_code("qa@example.com", "ABCD12345678")
+            message = json.loads(sent.call_args.args[0].data)
+            self.assertEqual(message["to"], ["qa@example.com"])
+            self.assertIn("ABCD12345678", message["text"])
+            sent.return_value = BytesIO(b'{"id":"ok"}')
+            main.recovery.deliver("qa@example.com", "1"*20)
+            self.assertIn("1"*20, json.loads(sent.call_args.args[0].data)["text"])
+
     def recovery_setup(self):
         self.enterContext(patch.dict(os.environ, {"RESEND_API_KEY":"test", "ENTIVRA_EMAIL_FROM":"test@example.com"}))
         self.account("resetuser")
@@ -164,6 +256,7 @@ class SecurityFlow(unittest.TestCase):
         self.assertEqual(c.get("/dashboard").status_code, 401)
         self.assertEqual(c.get("/me", headers={"Authorization":"Bearer "+other}).status_code, 200)
 
+    @patch.dict(os.environ, {"RESEND_API_KEY":"test", "ENTIVRA_EMAIL_FROM":"test@example.com"})
     def test_email_verification(self):
         c = self.client
         self.account("verifyme")
@@ -185,6 +278,7 @@ class SecurityFlow(unittest.TestCase):
         self.assertTrue(c.get("/me").json()["email_verified"])
         self.assertEqual(c.post("/me/email/request").status_code, 409)
 
+    @patch.dict(os.environ, {"RESEND_API_KEY":"test", "ENTIVRA_EMAIL_FROM":"test@example.com"})
     def test_expired_email_code(self):
         from datetime import datetime, timedelta, timezone
         self.account("expiredmail")

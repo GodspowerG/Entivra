@@ -24,6 +24,7 @@ class UpdateModel(InputModel):
 
 
 class LoginRequest(InputModel):
+    code: str | None = Field(default=None, max_length=32, repr=False)
     model_config = ConfigDict(extra="forbid")
 
     username: str = Field(min_length=1, max_length=50)
@@ -224,6 +225,7 @@ class RegisterResponse(BaseModel):
 
 
 class ProfileResponse(BaseModel):
+    two_factor: bool
     email_verified: bool
     user_id: int
     username: str

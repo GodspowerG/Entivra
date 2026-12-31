@@ -14,6 +14,10 @@ It allows developers to manage their applications, issue software licenses, assi
 
 - User registration and authentication
 - Account profile and password changes with automatic sign-out on all devices
+- Active session management and remote sign-out
+- Optional authenticator app and one-time backup codes
+- Email verification and password recovery with a configured sender
+- Account deletion with password and confirmation checks
 - Argon2id password hashing
 - JWT-based authentication
 - Protected administrative endpoints
@@ -44,13 +48,14 @@ It allows developers to manage their applications, issue software licenses, assi
 
 ## Database Architecture
 
-Entivra currently uses five core database tables:
+Entivra uses six database tables:
 
 - users
 - applications
 - licenses
 - entitlements
 - license_entitlements
+- login_sessions
 
 Composite foreign keys enforce application boundaries and prevent invalid license-entitlement relationships.
 

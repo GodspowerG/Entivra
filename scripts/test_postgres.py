@@ -31,6 +31,7 @@ def main():
                    JWT_SECRET_KEY=secrets.token_urlsafe(48), JWT_ALGORITHM="HS256",
                    JWT_ACCESS_TOKEN_EXPIRE_MINUTES="15",
                    ENTIVRA_TEST_POSTGRES_URL=f"postgresql+psycopg://postgres:{secret}@127.0.0.1:{port}/postgres")
+        env["ENTIVRA_FACTOR_KEY"] = secrets.token_urlsafe(48)
         env.pop("ENTIVRA_INVITE_CODE", None)
         env["PYTHON_DOTENV_DISABLED"] = "1"
         ctl = [bin_dir / "pg_ctl", "-D", data, "-w"]
@@ -39,7 +40,7 @@ def main():
             def run(*args):
                 subprocess.run([sys.executable, "-m", *args], env=env, check=True)
 
-            run("alembic", "upgrade", "head")
+            run("scripts.upgrade_check")
             run("alembic", "check")
             run("alembic", "downgrade", "base")
             run("alembic", "upgrade", "head")

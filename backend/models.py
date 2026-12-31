@@ -25,6 +25,10 @@ class User(Base):
     verification_digest: Mapped[str | None] = mapped_column(String(64))
     verification_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    factor_secret: Mapped[str | None] = mapped_column(Text)
+    factor_counter: Mapped[int | None] = mapped_column(Integer)
+    backup_digests: Mapped[str | None] = mapped_column(Text)
+
     session_version: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
 
     password_hash: Mapped[str] = mapped_column(

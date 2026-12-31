@@ -119,6 +119,11 @@
 <p id="hint">Use at least 8 characters.</p>
 <p class="error" id="password-error"></p>
 </div>
+<div id="factorBox" hidden>
+<label for="loginCode">Authenticator or backup code</label>
+<input name="code" id="loginCode" disabled maxlength="32" autocomplete="one-time-code" spellcheck="false" aria-describedby="code-error">
+<p class="error" id="code-error"></p>
+</div>
 <button class="primary" type="submit">Continue</button>
 </form>
 <p id="notice" role="status"></p>

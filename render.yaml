@@ -17,7 +17,7 @@ services:
         value: HS256
       - key: JWT_ACCESS_TOKEN_EXPIRE_MINUTES
         value: "15"
-      - key: ENTIVRA_INVITE_CODE
+      - key: ENTIVRA_FACTOR_KEY
         generateValue: true
       - key: JWT_SECRET_KEY
         generateValue: true

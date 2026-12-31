@@ -40,3 +40,7 @@ account or IP. Monitor rejection rates and tune before deployment. The
 username guard caps tracked entries at 10,000 and asks new clients to retry
 after one second if full. Use a shared store before adding workers.
 Password recovery permits 3 requests at /password/request and 5 attempts at /password/reset per minute per IP.
+
+Each of /me/2fa/setup, /me/2fa/enable, /me/2fa/disable and /me/delete allows
+five POSTs per IP per minute. The login endpoint retains its per-IP limit
+and per-username guard. The code prompt and the follow-up each use one request.

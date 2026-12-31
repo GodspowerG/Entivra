@@ -116,6 +116,7 @@ function openForm(mode) {
   const demo = mode === 'demo' || mode === 'application', register = mode === 'register';
   show(mode === 'application' ? 'New application' : demo ? 'New demo application' : register ? 'Create account' : 'Sign in');
   form.hidden = false;
+  fields.code.disabled = $('#factorBox').hidden = true;
   form.dataset.mode = mode;
   $('#forgot').hidden = mode !== 'login';
   $('#nameLabel').textContent = demo ? 'Application name' : 'Username';
@@ -192,6 +193,14 @@ async function request(path, data, bearer, method = data ? 'POST' : 'GET') {
   }
   if (path === '/me/password' && [400,403].includes(response.status))
     throw Error(response.status === 403 ? 'Current password is incorrect.' : 'Choose a different password.');
+  if (path === '/login' && response.status === 403)
+    throw Object.assign(Error('Enter a code to finish signing in.'), {factorRequired:true});
+  if (path.startsWith('/me/2fa/') || path === '/me/delete') {
+    if (response.status === 403) throw Error('Check your password or use a fresh code.');
+    if (response.status === 400) throw Error(path === '/me/delete' ? 'Type the exact confirmation.' : 'Setup expired. Start again.');
+    if (response.status === 409) throw Error('Account changed. Reopen Account to refresh.');
+    if (response.status === 503) throw Error('This action is temporarily unavailable.');
+  }
   if (response.status === 429) {
     const wait = Number(response.headers.get('Retry-After')) || 60;
     retryUntil[path.slice(1)] = Date.now() + wait * 1000;
@@ -378,6 +387,7 @@ form.onsubmit = async event => {
       return;
     }
     if (mode === 'register' && data.invite_code) data.invite_code = data.invite_code.trim();
+    if (mode === 'login' && data.code) data.code = data.code.trim();
     const result = await request('/'+mode,data);
     if (id !== generation || !dialog.open) return;
     if (mode === 'register') {
@@ -394,6 +404,12 @@ form.onsubmit = async event => {
   } catch(error) {
     if (id !== generation) return;
     if (error.expired) { expired(); return; }
+    if (error.factorRequired || (mode === 'login' && !fields.code.disabled)) {
+      fields.code.disabled = $('#factorBox').hidden = false;
+      if (!error.factorRequired && error.message === 'Invalid username or password.')
+        error.message = 'Check your password and use a fresh code.';
+      fields.code.focus();
+    }
     if (error.inviteRequired) {
       showInvite();
       invalid(fields.invite_code, 'Enter a valid beta invite code.');
@@ -550,7 +566,11 @@ $('#account').onclick = async () => {
   if (!profile.email_verified) details.append(emailControls());
   const sessions = node('section');
   sessions.id = 'sessions';
-  details.append(change, sessions);
+  details.append(factorSettings(profile), change, sessions);
+  const remove = node('button','Delete account','danger');
+  remove.id = 'deleteAccount';
+  remove.onclick = () => accountAction(profile, 'delete');
+  details.append(remove);
   sessionPanel(sessions, id);
   $('#profileUser').value = profile.username;
   const current = $('#currentPass'), next = $('#nextPass'), confirm = $('#confirmPass');
@@ -729,4 +749,111 @@ async function sessionPanel(container, id) {
     if (error.expired) return expired();
     status.textContent = 'Could not load sessions. Reopen Account to retry.';
   }
+}
+
+function factorSettings(profile) {
+  const panel = node('section');
+  panel.id = 'factorSettings';
+  const button = node('button', profile.two_factor ? 'Turn off' : 'Set up', 'outline');
+  button.onclick = () => accountAction(profile, profile.two_factor ? 'disable' : 'setup');
+  panel.append(node('h3','Two-factor authentication'),
+    node('p',profile.two_factor ? 'On · Authenticator app' : 'Off · Add a code to each sign-in.'), button);
+  return panel;
+}
+
+function accountAction(profile, action, enrollment = null) {
+  const deleting = action === 'delete';
+  const confirming = action === 'enable';
+  const labels = {
+    setup: ['Set up two-factor sign-in','Continue'],
+    enable: ['Connect authenticator','Enable two-factor sign-in'],
+    disable: ['Turn off two-factor sign-in','Turn off and sign out'],
+    delete: ['Delete account','Permanently delete my account']
+  };
+  show(labels[action][0]);
+  const id = generation, session = token;
+  const box = node('form');
+  box.id = 'accountAction';
+  const add = (name, label, type, autocomplete) => {
+    const title = node('label', label);
+    title.htmlFor = 'proof-'+name;
+    const input = node('input');
+    Object.assign(input,{name, type, autocomplete, required:true, id:title.htmlFor,
+      maxLength:name === 'password' ? 128 : name === 'code' ? 32 : 60});
+    input.spellcheck = false;
+    box.append(title, input);
+  };
+  if (confirming) {
+    const qr = node('img');
+    qr.alt = 'Scan in your authenticator app';
+    qr.src = 'data:image/svg+xml;base64,'+enrollment.qr;
+    const key = node('code',enrollment.secret);
+    key.id = 'manualSeed';
+    box.append(node('p','Scan this QR code or enter the private key in your authenticator app within 10 minutes.'),qr,key);
+    add('code','Six-digit app code','text','one-time-code');
+    box.elements.code.pattern = '[0-9]{6}';
+    box.elements.code.inputMode = 'numeric';
+    box.append(node('p','Enabling signs out all sessions. Save the backup codes on the next screen.'));
+  } else {
+    if (deleting) {
+      box.append(node('p','This permanently removes your account, applications, licenses, features and sessions. Customers will lose access. This cannot be undone.'));
+      add('confirmation','Type DELETE '+profile.username,'text','off');
+    } else if (action === 'disable') {
+      box.append(node('p','This invalidates your backup codes and signs you out everywhere.'));
+    }
+    add('password','Current password','password','current-password');
+    if (profile.two_factor) add('code','Fresh authenticator or backup code','text','one-time-code');
+  }
+  const message = node('p','','error');
+  message.setAttribute('role','alert');
+  const save = node('button',labels[action][1],deleting ? 'danger' : 'primary');
+  save.type = 'submit';
+  box.append(message, save);
+  details.append(box);
+  toggle.hidden = false;
+  toggle.textContent = 'Back to Account';
+  toggle.onclick = () => $('#account').click();
+  dialog.scrollTop = 0;
+  box.querySelector('input').focus({preventScroll:true});
+  box.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const data = Object.fromEntries(new FormData(box));
+    if (confirming) data.setup = enrollment.setup;
+    if (data.code) data.code = data.code.trim();
+    if (deleting && data.confirmation !== 'DELETE '+profile.username) {
+      message.textContent = 'Type the exact confirmation.';
+      return;
+    }
+    save.disabled = true;
+    toggle.disabled = $('#close').disabled = true;
+    dialog.oncancel = event => event.preventDefault();
+    const unlock = () => {
+      save.disabled = toggle.disabled = $('#close').disabled = false;
+      dialog.oncancel = null;
+    };
+    try {
+      const result = await request(deleting ? '/me/delete' : '/me/2fa/'+action, data, session);
+      unlock();
+      if (session !== token || id !== generation) return;
+      if (action === 'setup') return accountAction(profile, 'enable', result);
+      signout();
+      if (confirming) {
+        show('Save backup codes');
+        const codes = node('pre',result.backup_codes.join('\n'));
+        codes.id = 'backupCodes';
+        const done = node('button','I saved my codes · Sign in','primary');
+        done.onclick = () => openForm('login');
+        details.append(node('p','Two-factor sign-in is on. Store these single-use codes privately. They appear only once. Wait for a new authenticator code before signing in.'),codes,done);
+      } else {
+        openForm('login');
+        notice.textContent = deleting ? 'Account deleted.' : 'Two-factor sign-in turned off. Sign in again.';
+      }
+    } catch (error) {
+      unlock();
+      if (session !== token || id !== generation) return;
+      if (error.expired) return expired();
+      message.textContent = error.fields ? 'Check the details and try again.' : error.message;
+    }
+  };
 }

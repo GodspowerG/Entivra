@@ -1,7 +1,6 @@
 """Password recovery using a verified address and a single-use email code."""
 from datetime import datetime, timedelta, timezone
 import logging
-import os
 import secrets
 
 from fastapi import BackgroundTasks, HTTPException, Response
@@ -42,7 +41,7 @@ def deliver(address, code):
 
 
 def request_code(address, db, tasks: BackgroundTasks):
-    if not os.getenv("RESEND_API_KEY") or not os.getenv("ENTIVRA_EMAIL_FROM"):
+    if not verification.configured():
         raise HTTPException(503, "Password recovery is unavailable.")
     now = datetime.now(timezone.utc)
     code = secrets.token_hex(10).upper()
