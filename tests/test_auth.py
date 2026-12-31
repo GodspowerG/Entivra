@@ -86,7 +86,7 @@ class AuthTests(unittest.TestCase):
 
     def test_missing_token(self):
         self.assertEqual(self.client.get("/me").status_code, 401)
-        self.db.get.assert_not_called()
+        self.db.scalar.assert_not_called()
 
     def test_license_route_uses_shared_function(self):
         routes = [r for r in main.app.routes if getattr(r, "path", None) == "/licenses/verify"]
@@ -165,9 +165,9 @@ class AuthTests(unittest.TestCase):
                         self.assertFalse(operation.get("security"))
                         continue
                     self.assertEqual(operation["security"], [{"HTTPBearer": []}])
-                    url = path.format(application_id=1, license_id=1, entitlement_id=1)
+                    url = path.format(session_id="current", application_id=1, license_id=1, entitlement_id=1)
                     self.assertEqual(self.client.request(method, url).status_code, 401)
-        self.db.get.assert_not_called()
+        self.db.scalar.assert_not_called()
 
     def test_landing_page_and_api_content_negotiation(self):
         response = self.client.get("/", headers={"Accept": "text/html"})

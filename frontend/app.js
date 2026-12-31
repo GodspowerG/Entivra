@@ -327,7 +327,21 @@ $('header .brand').onclick = event => {
   $('.menu button').click();
   loadDashboard();
 };
-$('#logout').onclick = signout;
+$('#logout').onclick = async () => {
+  const session = token;
+  let failed = false;
+  try {
+    await request('/me/sessions/current', null, session, 'DELETE');
+  } catch (error) {
+    failed = !error.expired;
+  }
+  if (token !== session) return;
+  signout();
+  if (failed) {
+    openForm('login');
+    notice.textContent = 'Signed out here. Server sign-out could not be confirmed.';
+  }
+};
 refresh.onclick = loadDashboard;
 $('#search').oninput = renderDashboard;
 form.onsubmit = async event => {
@@ -534,7 +548,10 @@ $('#account').onclick = async () => {
   summary.append(node('dt','Email status'), status);
   details.append(summary);
   if (!profile.email_verified) details.append(emailControls());
-  details.append(change);
+  const sessions = node('section');
+  sessions.id = 'sessions';
+  details.append(change, sessions);
+  sessionPanel(sessions, id);
   $('#profileUser').value = profile.username;
   const current = $('#currentPass'), next = $('#nextPass'), confirm = $('#confirmPass');
   const warning = change.querySelector('.error'), save = change.querySelector('button');
@@ -669,4 +686,47 @@ function openRecovery(confirming, address = '') {
       save.disabled = false;
     }
   };
+}
+
+async function sessionPanel(container, id) {
+  const session = token;
+  const current = () => dialog.open && id === generation && session === token;
+  const status = node('p', 'Loading sessions…');
+  status.setAttribute('role','status');
+  container.append(node('h3','Active sessions'), status);
+  try {
+    const sessions = await request('/me/sessions', null, session);
+    if (!current()) return;
+    status.textContent = '';
+    for (const item of sessions) {
+      const row = node('div', '', 'sessionRow');
+      const info = node('div');
+      info.append(node('strong', item.device), node('small', 'Signed in '+new Date(item.created_at).toLocaleString()));
+      row.append(info);
+      if (item.current) row.append(node('span','This session'));
+      else {
+        const end = node('button', 'Sign out', 'outline');
+        end.onclick = async () => {
+          end.disabled = true;
+          try {
+            await request('/me/sessions/'+encodeURIComponent(item.id), null, session, 'DELETE');
+            if (!current()) return;
+            row.remove();
+            status.textContent = 'Session ended.';
+          } catch (error) {
+            if (!current()) return;
+            if (error.expired) return expired();
+            status.textContent = error.message;
+            end.disabled = false;
+          }
+        };
+        row.append(end);
+      }
+      container.append(row);
+    }
+  } catch (error) {
+    if (!current()) return;
+    if (error.expired) return expired();
+    status.textContent = 'Could not load sessions. Reopen Account to retry.';
+  }
 }

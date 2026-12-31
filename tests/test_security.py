@@ -139,6 +139,31 @@ class SecurityFlow(unittest.TestCase):
             self.assertEqual(self.client.post("/password/request",json=body).status_code,202)
             mail.assert_not_called()
 
+    def test_session_revocation_and_isolation(self):
+        c = self.client
+        first = self.account("sessions")
+        path = "/me/sessions"
+        first_id = c.get(path).json()[0]["id"]
+        other = self.account("unrelated")
+        self.assertEqual(len(c.get(path).json()), 1)
+        self.assertEqual(c.delete(path + "/" + first_id).status_code, 204)
+        auth = {"username":"sessions", "password":"private-password-1"}
+        second = c.post("/login", json=auth).json()["access_token"]
+        c.headers["Authorization"] = "Bearer " + second
+        response = c.get(path)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertNotIn(first, response.text)
+        self.assertNotIn(second, response.text)
+        rows = response.json()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([r["id"] for r in rows if not r["current"]], [first_id])
+        self.assertEqual(c.delete(path + "/" + first_id).status_code, 204)
+        self.assertEqual(c.get("/me", headers={"Authorization":"Bearer "+first}).status_code, 401)
+        self.assertEqual(len(c.get(path).json()), 1)
+        self.assertEqual(c.delete(path + "/current").status_code, 204)
+        self.assertEqual(c.get("/dashboard").status_code, 401)
+        self.assertEqual(c.get("/me", headers={"Authorization":"Bearer "+other}).status_code, 200)
+
     def test_email_verification(self):
         c = self.client
         self.account("verifyme")

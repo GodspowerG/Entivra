@@ -196,3 +196,8 @@ textarea{font:inherit;color:inherit;width:100%;background:#060907;border:1px sol
 #emailStatus{color:var(--green)}
 #forgot,#recovery [type=button]{display:block;margin:16px auto 0;color:var(--green);font-size:14px}
 #recovery small{display:block;margin-top:10px;color:#b6c6bf}
+#sessions{border-top:1px solid #293b32;margin-top:22px;padding-top:18px}
+.sessionRow{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;margin-top:15px}
+.sessionRow small{display:block;color:#b6c6bf;margin-top:4px}
+.sessionRow span{color:var(--green)}
+.sessionRow button,.sessionRow span{flex:none}

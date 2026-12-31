@@ -13,13 +13,24 @@ environment or private .env file.
 
 Restart the API after configuration changes. Tokens issued before this update
 will return 401. Sign in again using POST /login and send the new access_token
-as a Bearer token to GET /me. No database migration is required.
+as a Bearer token to GET /me. Run migrations before starting the service.
 
 The API requires the entivra issuer, entivra-api audience, access purpose,
 user ID, issue time, expiry and token ID. Keep server clocks synchronized.
-Token IDs distinguish sessions. There is no per-session revocation store yet.
-Signing out clears the client copy. A valid token can still be used until expiry
-unless the password changes, the key rotates or the account is removed.
+## Active sessions
+
+Each sign-in creates a login_sessions row identified by the JWT identifier.
+The bearer token itself is never saved there. Each protected request checks
+the row, its owner, expiry and account version. Older tokens without a
+matching row require a new sign-in. Expired rows are removed on later logins.
+
+GET /me/sessions lists your active logins. The device name comes from the
+browser and is only a hint. DELETE /me/sessions/current signs out this login.
+DELETE /me/sessions/{session_id} removes a selected login belonging to you.
+The endpoint returns 204 even for missing or unrelated sessions. An open tab
+will notice remote sign-out when it next contacts the API. Closing a tab or
+reloading discards the local token but the session may remain listed until
+expiry. If sign-out cannot reach the server, the UI warns you.
 
 ## Account settings
 

@@ -59,7 +59,7 @@ class TokenTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response.headers["www-authenticate"], "Bearer")
                 self.assertEqual(response.json(), {"detail": "Invalid or missing access token"})
-        db.get.assert_not_called()
+        db.scalar.assert_not_called()
 
     def test_configuration(self):
         env = dict(JWT_SECRET_KEY=secrets.token_urlsafe(32), JWT_ALGORITHM="HS256",

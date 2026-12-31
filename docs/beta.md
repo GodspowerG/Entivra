@@ -80,7 +80,7 @@ python -m alembic current
 python -m alembic heads
 ```
 
-The expected revision is 45c1b9e6ab80. Back up existing databases first.
+The expected revision is b239a550f108. Back up existing databases first.
 For a database at e82070b59662 run `python -m alembic upgrade head`.
 For a new empty database run `python -m alembic upgrade head`. If an existing
 database has tables without a revision, review its schema before migrating.
@@ -118,8 +118,7 @@ assignment, suspension, restoration and revocation before inviting testers.
 
 Before production, use durable storage and backups, separate database roles,
 verify proxy client addresses and rate limits, configure log retention and
-test recovery. Session sign-out removes the local token. It does not revoke
-individual issued tokens on the server.
+test recovery. See [active sessions](access-tokens.md#active-sessions) for remote sign-out.
 
 ## Phase 12.3 — Verify an email address
 

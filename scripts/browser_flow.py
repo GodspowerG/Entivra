@@ -98,7 +98,14 @@ def check(page, url, mail, resets):
     click("#records button:has-text('Delete')")
     click("#details .danger")
     wait("#resourceStatus:has-text('No entitlements')")
+    second = page.request.post(url+"/login",data={"username":username,"password":password})
+    assert second.ok
+    headers = {"Authorization":"Bearer "+second.json()["access_token"]}
     click("#account")
+    wait('#sessions span:has-text("This session")')
+    click("#sessions button")
+    wait('#sessions p:has-text("Session ended")')
+    assert page.request.get(url+"/me", headers=headers).status == 401
     wait('#profile:has-text("studio@example.com")')
     assert page.evaluate("document.documentElement.scrollWidth") == 320
     click("#verifyEmail [type=button]")
@@ -126,6 +133,7 @@ def check(page, url, mail, resets):
     click("form [type=submit]")
     wait("#rows button:has-text('BassCipher')")
     click("#logout")
+    wait("#signin")
     click("#signin")
     click("#forgot")
     fill("#resetEmail", address)
@@ -143,6 +151,7 @@ def check(page, url, mail, resets):
     click("form [type=submit]")
     wait("#rows button:has-text('BassCipher')")
     click("#logout")
+    wait("#signin")
     assert not errors, errors
     print("Browser workflow passed")
 

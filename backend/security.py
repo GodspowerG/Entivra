@@ -75,7 +75,7 @@ def decode_access_token(token: str) -> dict:
         payload["token_use"] != "access"
         or type(payload["session_version"]) is not int
         or payload["session_version"] < 0
-        or not payload["jti"]
+        or not isinstance(payload["jti"], str) or len(payload["jti"]) != 32
         or type(issued) is not int
         or type(expires) is not int
         or not 0 < expires - issued <= TOKEN_SECONDS

@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks, Request, Path, FastAPI, Depends, HTTPExcept
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func, update
+from sqlalchemy import select, func, update, delete
 from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from backend import recovery, verification
@@ -18,7 +18,7 @@ import jwt
 from backend.login_guard import LoginGuard
 from backend.rate_limit import RateLimitMiddleware
 from backend.database import get_db
-from backend.models import (User, 
+from backend.models import (LoginSession, User,
     Application, 
     License,
     Entitlement,
@@ -129,12 +129,17 @@ def get_current_user(
     except (jwt.InvalidTokenError, ValueError, TypeError):
         raise credentials_exception
 
-    user = db.get(User, user_id)
+    user = db.scalar(select(User).join(LoginSession).where(
+        User.id == user_id, LoginSession.id == payload["jti"],
+        LoginSession.version == User.session_version,
+        LoginSession.expires_at > datetime.now(timezone.utc)
+    ))
 
     if user is None or user.session_version != payload["session_version"]:
         raise credentials_exception
 
     http.state.actor_id = user.id
+    http.state.session_id = payload["jti"]
     return user
 
 @app.get("/")
@@ -224,6 +229,40 @@ def verify_license(
     )
 
 
+def device_label(agent: str) -> str:
+    # Display a hint only. User-Agent is untrusted and never authorizes a request.
+    browsers = [("Edg/", "Edge"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"),
+                ("Safari/", "Safari")]
+    systems = [("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"),
+               ("Windows", "Windows"), ("Macintosh", "macOS"), ("Linux", "Linux")]
+    browser = next((name for fragment, name in browsers if fragment in agent), "Client")
+    system = next((name for fragment, name in systems if fragment in agent), None)
+    return f"{browser} on {system}" if system else browser
+
+
+@app.get("/me/sessions")
+def list_sessions(http: Request, response: Response, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.scalars(select(LoginSession).where(
+        LoginSession.user_id == current_user.id, LoginSession.version == current_user.session_version,
+        LoginSession.expires_at > datetime.now(timezone.utc)
+    ).order_by(LoginSession.created_at.desc(), LoginSession.id))
+    return [{"id": row.id, "device": row.device, "current": row.id == http.state.session_id,
+             "created_at": row.created_at, "expires_at": row.expires_at} for row in rows]
+
+
+@app.delete("/me/sessions/{session_id}", status_code=204)
+def revoke_session(session_id: str, http: Request, current_user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    target = http.state.session_id if session_id == "current" else session_id
+    db.execute(delete(LoginSession).where(
+        LoginSession.user_id == current_user.id, LoginSession.id == target
+    ))
+    db.commit()
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/login", response_model=LoginResponse)
 def login(
     http: Request,
@@ -257,6 +296,15 @@ def login(
         )
     http.state.actor_id = user.id
     access_token = create_access_token(user.id, user.session_version)
+    claims = decode_access_token(access_token)
+    db.execute(delete(LoginSession).where(LoginSession.expires_at <= datetime.now(timezone.utc)))
+    db.add(LoginSession(
+        id=claims["jti"], user_id=user.id, version=user.session_version,
+        device=device_label(http.headers.get("user-agent", "")),
+        created_at=datetime.fromtimestamp(claims["iat"], timezone.utc),
+        expires_at=datetime.fromtimestamp(claims["exp"], timezone.utc),
+    ))
+    db.commit()
     response.headers["Cache-Control"] = "no-store"
 
     return {
